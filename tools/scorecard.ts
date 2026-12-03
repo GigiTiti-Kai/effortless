@@ -2,22 +2,26 @@
 // clients' <harness>-events.jsonl, all under $XDG_STATE_HOME/effortless (else ~/.local/state/effortless).
 //   node tools/scorecard.ts [--since YYYY-MM-DD] [--harness claude-code] [folder]
 // The counts are split by harness; the Jev odds (`jev`) are not, so read them for one harness with --harness.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { type AppliedEvent, type DecisionEvent, scorecard } from '../hooks/judge-core.ts'
 
-/** The logs' own file names: Claude Code's <YYYY-MM-DD>-<chat id>-<13-digit load time>.jsonl and the window clients'
- * <harness>-events.jsonl. A copy kept beside them under another name (a backup) is not read: it would count twice. */
-const OWN = /^(?:\d{4}-\d{2}-\d{2}-[\w-]+-\d{13}|[\w-]+-events)\.jsonl$/
+/** The logs' own files, where they are written: the window clients' <harness>-events.jsonl in the folder itself and
+ * Claude Code's <YYYY-MM-DD>-<chat id>-<13-digit load time>.jsonl in its claude-code/. Nothing else is read: a copy
+ * under another name, a .tmp, or one kept in a subfolder (a backup) would count twice. */
+const EVENTS = /^[\w-]+-events\.jsonl$/
+const DECISIONS = /^\d{4}-\d{2}-\d{2}-[\w-]+-\d{13}\.jsonl$/
 
 /** Every record in the folder's log files at or after `since` (unix seconds). A line that is no record is skipped. */
 export function readEvents(folder: string, since = 0): (DecisionEvent | AppliedEvent)[] {
-  const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(f => OWN.test(basename(f)))
+  const own = (dir: string, name: RegExp) => readdirSync(dir).filter(f => name.test(f)).map(f => join(dir, f))
+  const chats = join(folder, 'claude-code')
+  const files = [...own(folder, EVENTS), ...(existsSync(chats) ? own(chats, DECISIONS) : [])]
   return files.flatMap(f =>
-    readFileSync(join(folder, f), 'utf8')
+    readFileSync(f, 'utf8')
       .split('\n')
       .flatMap(line => {
         try {

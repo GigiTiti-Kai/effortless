@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { scorecard } from '../hooks/judge-core.ts'
 import { readEvents } from '../tools/scorecard.ts'
 
-test('the scorecard reads every harness\'s log files, from a date on, and skips lines that are no record and copies under other names', () => {
+test('the scorecard reads every harness\'s log files, from a date on, and skips lines that are no record, copies under other names and copies in subfolders', () => {
   const dir = mkdtempSync(join(tmpdir(), 'effortless-scorecard-'))
   try {
     const at = 1_795_000_000
@@ -24,6 +24,10 @@ test('the scorecard reads every harness\'s log files, from a date on, and skips 
     writeFileSync(join(dir, 'claude-code', '2026-11-18-backup.jsonl'), day)
     writeFileSync(join(dir, 'claude-code', '2026-11-18-s-1795000000001.jsonl.tmp'), day)
     writeFileSync(join(dir, 'claude-code', '2026-11-01-s-1792000000000.jsonl'), decision('claude-code', 'xhigh', 'jev', at - 30 * 86_400) + '\n')
+    // Backups kept in a subfolder under the logs' own names: not where the logs are written, so not read either.
+    mkdirSync(join(dir, 'backup', 'claude-code'), { recursive: true })
+    writeFileSync(join(dir, 'backup', 'claude-code', '2026-11-18-s-1795000000000.jsonl'), day)
+    writeFileSync(join(dir, 'backup', 'codex-events.jsonl'), decision('codex', 'max', 'named') + '\n')
     writeFileSync(join(dir, 'codex-events.jsonl'), [decision('codex', 'max', 'named'), JSON.stringify({ v: 1, harness: 'codex', session: 's', at, applied: 'max', by: 'named' })].join('\n') + '\n')
     writeFileSync(join(dir, 'notes.txt'), decision('claude-code', 'low', 'jev'))
 

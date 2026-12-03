@@ -194,7 +194,7 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 
 記録しないものもある。実際に送った effort は記録しない。正本はトランスクリプトの `api-request` 行のまま。Haiku のチャット（effort が無い）と、Auto をモデルにだけ使っているとき（effort を変えない）も書かない。subagent の仕事の判定も書かない。ターンの途中で打った名指しは、打った時点では書かない。そのメッセージが自分のターンを始めたときは、そのターンの行（`named`）として書く。次に打ったメッセージに持ち越されたときは、そのメッセージの判定の行が1行書かれる。
 
-集計は judge-core の `scorecard` で行う。インストールしたコピーの `tools/scorecard.ts` を Node で回すと、置き場所のフォルダにある、このログの名前の形のファイル（claude-code の `<YYYY-MM-DD>-<ID>-<13桁の時刻>.jsonl` と、窓口クライアントの `<harness>-events.jsonl`）をまとめて数える。`2026-12-02-backup.jsonl` のように別の名前で残した写しや `.tmp` は読まないので、二重には数えない。件数（`counts`）は窓口ごとに分かれるが、Jev の確率の分布（`jev`）は分かれない。Claude Code の分だけを見るときは `--harness claude-code` を付ける。
+集計は judge-core の `scorecard` で行う。インストールしたコピーの `tools/scorecard.ts` を Node で回すと、ログが書かれる場所のファイルだけをまとめて数える。読むのは、置き場所のフォルダ直下の `<harness>-events.jsonl`（窓口クライアントの分）と、その `claude-code/` 直下の `<YYYY-MM-DD>-<ID>-<13桁の時刻>.jsonl` だけ。`2026-12-02-backup.jsonl` のような別の名前の写し、`.tmp`、`backup/claude-code/` のようなサブフォルダに取った写しは読まないので、二重には数えない。件数（`counts`）は窓口ごとに分かれるが、Jev の確率の分布（`jev`）は分かれない。Claude Code の分だけを見るときは `--harness claude-code` を付ける。
 
 ```bash
 node /home/hadas/.claude/plugins/cache/effortless-fork/effortless/1.72.0/tools/scorecard.ts --since 2026-12-01 --harness claude-code
