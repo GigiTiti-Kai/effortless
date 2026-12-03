@@ -1023,6 +1023,8 @@ async function writeDecision($: EngineInterface, event: DecisionEvent) {
     decisionsFile = file
     decisionLines = []
   }
+  // shortcut: a load past about 8,000 decisions in one day passes the 4 MiB write limit and stops writing; start a
+  // second file then if a chat ever gets there.
   decisionLines.push(JSON.stringify(event))
   // Written whole beside the file, then moved over it in one step: a crash mid-write leaves the last whole copy.
   await $.fs.write(`${file}.tmp`, decisionLines.join('\n') + '\n')
@@ -2320,10 +2322,9 @@ async function writeRenderLog($: EngineInterface) {
 }
 let lastRenderAt = 0
 let loadedSession = '-'
-// The whole id: decisions are recorded under it, so they can be found again beside the chat's transcript. Asked for
-// when it is not known yet: /reload-plugins loads the module again with no session start.
-let sessionId = ''
-const chatId = async ($: EngineInterface) => (sessionId ||= String(await $.session.id().catch(() => '')))
+// The whole id, asked for at each decision (as writeApplied does): /reload-plugins loads the module again with no
+// session start, and /clear moves to a new id. Decisions are recorded under it, beside the chat's transcript.
+const chatId = async ($: EngineInterface) => String(await $.session.id().catch(() => ''))
 // When this module loaded, for the render log's "first draw" line.
 let loadedAt = Date.now()
 let firstDrawLogged = false
@@ -3867,7 +3868,6 @@ export const register: Register = (on, options) => {
     ])
     // Which chat this load serves, and when it started: each chat has its own render log.
     loadedSession = String(sid).slice(0, 8)
-    sessionId = String(sid)
     // Settings the app had no /config row for (see saveSetting), over the ones it passed in.
     if (kept && typeof kept === 'object' && Object.keys(kept).length) {
       config = readConfig({ ...pluginOptions, ...kept })

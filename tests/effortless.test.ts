@@ -193,9 +193,18 @@ describe('auto', () => {
 
   // EFR-13: every decision is kept, one JSON line in a file of this load's own per day, for judge-core's scorecard.
   const DECISIONS = '/h/.local/state/effortless/claude-code'
-  /** A home with these files in it, the chat on `model`; `broken.write` makes the log's writes throw. */
-  const decisionLog = (on: On, files: Record<string, string>, broken = { write: false }, model = 'claude-opus-5-5') => {
-    engine(on, { HOME: '/h' }, model)
+  /** A home with these files in it, the chat on `model`; `broken.write` makes the log's writes throw; `stored`: what
+   * the store already holds. */
+  const decisionLog = (on: On, files: Record<string, string>, broken = { write: false }, model = 'claude-opus-5-5', stored?: Record<string, unknown>) => {
+    engine(on, { HOME: '/h' }, model, [], !stored)
+    if (stored) {
+      const store = new Map(Object.entries(stored))
+      on('store.get', (_$, e) => ({ value: store.get(e.key) ?? null }) as never)
+      on('store.set', (_$, e) => {
+        store.set(e.key, e.value)
+        return { value: undefined } as never
+      })
+    }
     on('session.id', () => ({ value: 'sess-1' }) as never)
     on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
     on('fs.write', (_$, e) => {
@@ -285,6 +294,19 @@ describe('auto', () => {
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
     await new Promise(r => setTimeout(r, 100))
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
+  })
+
+  test('Auto on for the model alone writes no decision: no effort was chosen', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files, { write: false }, 'claude-opus-5-5', { isAuto: false, isAutoModel: true })
+    const asked = judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    await new Promise(r => setTimeout(r, 100))
+    // The judge was asked (for the model), and nothing was logged.
+    expect(asked.length).toBe(1)
     expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
   })
 
