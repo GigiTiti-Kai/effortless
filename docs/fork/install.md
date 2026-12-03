@@ -137,6 +137,7 @@ claude plugin install effortless@effortless-fork
 | 判定役の判断（任意、3章） | `/home/hadas/.claude/effortless-proof.log` | 1行1件。`judged by haiku in 985 ms: …`、`request 0 (…): effort low -> high sent`、`response 1 at high: …` |
 | 帯の描画の記録 | `/home/hadas/.claude/effortless-render-<チャットID先頭8文字>.log` | チャットごとに1ファイル。effort の集計には使わない |
 | いま送っている effort（ステータスライン用） | `/home/hadas/.claude/effortless-applied-<チャットID>.json` | チャットごとに1ファイル。形は下の「ステータスライン用の state」 |
+| 判定ログ（Auto が水準を決めるたびに1行） | `/home/hadas/.local/state/effortless/claude-code/<日付>-<チャットID>.jsonl` | チャットごと・日ごとに1ファイル。形は下の「判定ログ」 |
 
 ### ステータスライン用の state
 
@@ -155,6 +156,50 @@ claude plugin install effortless@effortless-fork
 | `at` | 書いた時刻（unix 秒）。値が変わったときだけ進む |
 
 ターンの途中で区切りの無いリクエストは、そのターンの水準を引き継ぐので、`by` も引き継ぐ。ステータスライン側は、`session_id` が一致したときだけこの値を使い、ファイルが無い・読めない・JSON が壊れているときは入力 JSON の `effort.level` に戻す。
+
+### 判定ログ
+
+Auto がメッセージの水準を決めるたびに、その判定を1行の JSON で書き足す（EFR-13）。中身は `hooks/judge-core.ts` の `DecisionEvent` そのもので、水準・確率・かかった時間・トークン数だけを持つ。メッセージ・会話の文・キーは書かない。
+
+置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>.jsonl`。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。
+
+```json
+{"v":1,"harness":"claude-code","session":"7f3c…","at":1796300000,"decided":"high","by":"jev","auto":true,"judge":{"ms":240,"tokens":530,"jev":{"choice":"high","sure":0.82,"continues_work":0.1,"needs_lookup":0.9,"p":{"low":0,"medium":0.12,"high":0.82,"xhigh":0.06,"max":0}},"leaned":"high","bounded":"high","capped":"high"}}
+```
+
+| フィールド | 中身 |
+| --- | --- |
+| `session` | チャットの ID。トランスクリプトのファイル名（`<チャットID>.jsonl`）と同じ値 |
+| `at` | 判定した時刻（unix 秒） |
+| `decided` | 決めた水準（`low`〜`max`）。判定役が答えず何も変えなかったときは `null` |
+| `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
+| `auto` | `named` と `none` 以外は `true` |
+| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
+
+書き方の決まりは次のとおり。
+
+- プロンプトは書き込みを待たない。書けなかった行は捨てず、そのチャットの次の判定のときに一緒に書く（同じプロセスが動いている間だけ）
+- 1つのファイルを書くのは1つのチャットだけなので、並んで動くチャットどうしで行が消し合わない。Claude Code の `$.fs` には追記が無く、毎回ファイル全体を書き直すため、この分け方にしている
+- 再読み込みや `--resume` のあとは、ファイルにある行を読んでから足す。ファイルがあるのに読めないときは書かない（上書きしない）
+- 読み込みのたびに1回、90日より古い日付のファイルを消す。消すのは `<YYYY-MM-DD>-<ID>.jsonl` の形の名前だけで、フォルダの他のファイルには触らない
+
+記録しないものもある。実際に送った effort は記録しない。正本はトランスクリプトの `api-request` 行のまま。判定役を通らずに水準が決まる次の場合も、行は書かれない。
+
+- ターンの途中で打ったメッセージが水準を名指ししたとき
+- 段階の表にあるスキルを打ったとき（段階の表が決める）
+- スキルの読み込みで段階が切り替わったとき
+- subagent の仕事の判定
+- 途中で打ったメッセージが自分のターンを始め、名指し・段階・相づちで決まったとき（判定役に聞いたときは書く）
+
+集計は judge-core の `scorecard` で行う。インストールしたコピーの `tools/scorecard.ts` を Node で回すと、置き場所のフォルダ全体（claude-code の各ファイルと窓口クライアントの分）をまとめて数える。
+
+```bash
+node /home/hadas/.claude/plugins/cache/effortless-fork/effortless/1.72.0/tools/scorecard.ts --since 2026-12-01
+```
+
+出力は JSON で、水準ごと・決めた主体ごとの件数（`counts`）、Auto が決めた割合（`auto`）、Jev が答えず Haiku に回った割合（`fellBack`）、Jev が各水準に付けた確率の分布（`jev`、0.1 刻み）が出る。`--since` を省くと、残っている分を全部数える。
+
+判定が正しかったかを確かめるには、`session` と `at` でトランスクリプトの同じ時刻のメッセージを探す。トランスクリプトは `settings.json` の `cleanupPeriodDays`（いまは7日）を過ぎると Claude Code が消すので、突き合わせられるのはその日数のうちだけになる。判定ログ自体は90日残る。
 
 トランスクリプトは effortless を入れる前の分も残っているので、入れる前の1週間と比べられる。
 

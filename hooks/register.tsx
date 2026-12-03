@@ -8,9 +8,9 @@ import { MARK_SVG } from './brand-mark'
 import { accent, setLight, setTheme, themedEls, type ThemeName, THEMES, tintHex } from './theme'
 import { PILL_H, stepsFromTodos, thinkingSvg, THINK_W, withTaskCreated, withTaskUpdated } from './progress'
 import {
-  askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
+  askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, type DecisionEvent, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
   jevFloor, jevRequest, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
-  parseJevAnswer, parseVerdict, type Ports, ruleEffort, settle, tipped, withAttachments, withCarried,
+  parseJevAnswer, parseVerdict, type Ports, ruleEffort, tipped, withAttachments, withCarried,
 } from './judge-core'
 
 // The judge lives in judge-core.ts; these stay importable from here, as they were.
@@ -381,12 +381,6 @@ let carried: string[] = []
 // A message started the coming turn (prompt.submit), so its first request needs no decision of its own.
 let freshTurn = false
 
-/** The pick a verdict makes, within the person's slider, Min, Max and save mode. */
-async function followVerdict($: EngineInterface, verdict: Pick, inUse: ModelKey) {
-  const { effort, why } = settle(verdict, config.bias, config.floor, config.ceiling, (await read($, saveUntil)) !== null)
-  await choose($, { ...verdict, model: inUse, effort, why })
-}
-
 /** Thanks: low within Min and Max. A go-ahead: the session's own effort, so nothing is rewritten. No judge either way. */
 async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)) {
   const inUse = await sessionModel($)
@@ -457,10 +451,26 @@ async function decideCarried($: EngineInterface) {
   }
   // Only go-aheads or thanks were typed: the same rules as for a message that starts a turn.
   if (!texts.length) return pickByRule($, all.every(isThanks), all.join(' '))
-  const startedAt = Date.now()
-  const { verdict, tokens } = await judge($, texts.join('\n'), { model: inUse, effort: (await read($, pick))?.effort ?? 'medium', why: '', by: 'manual' })
-  await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, Date.now() - startedAt, tokens)
-  if (verdict) await followVerdict($, verdict, inUse)
+  // The judge through decide() with its rules off (they ran above): the same askJudges and settle, and a record.
+  const d = await decide(
+    {
+      message: texts.join('\n'),
+      typed: '',
+      context: await recentContext($).catch(() => ''),
+      current: { model: inUse, effort: (await read($, pick))?.effort ?? 'medium' },
+      settings: await judgeSettings($),
+      rules: false,
+      bare: false,
+      harness: 'claude-code',
+      session: sessionId,
+    },
+    judgePorts($, await judgeKey($)),
+  )
+  void recordDecision($, d.event)
+  await afterJev($, d.by === 'jev')
+  const verdict = d.verdict
+  await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, d.event.judge?.ms ?? 0, d.event.judge?.tokens ?? 0)
+  if (verdict && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why })
   void proof($, `turn started by a message typed mid-turn: ${verdict ? `judged by ${verdict.by}: ${verdict.effort}` : 'no verdict'}`)
 }
 
@@ -952,6 +962,7 @@ let askJevUrl: EnvAsk
 let askJevKey: EnvAsk
 let askUserProfile: EnvAsk
 let askHome: EnvAsk
+let askState: EnvAsk
 const envLog = ($: EngineInterface) => (askLog = askLog ?? $.env.get('EFFORTLESS_LOG'))
 const envTemp = ($: EngineInterface) => (askTemp = askTemp ?? $.env.get('TEMP'))
 const envTmpdir = ($: EngineInterface) => (askTmpdir = askTmpdir ?? $.env.get('TMPDIR'))
@@ -960,6 +971,7 @@ const envJevUrl = ($: EngineInterface) => (askJevUrl = askJevUrl ?? $.env.get('J
 const envJevKey = ($: EngineInterface) => (askJevKey = askJevKey ?? $.env.get('TYPESAFE_API_KEY'))
 const envUserProfile = ($: EngineInterface) => (askUserProfile = askUserProfile ?? $.env.get('USERPROFILE'))
 const envHome = ($: EngineInterface) => (askHome = askHome ?? $.env.get('HOME'))
+const envState = ($: EngineInterface) => (askState = askState ?? $.env.get('XDG_STATE_HOME'))
 
 async function proofPath($: EngineInterface): Promise<string | undefined> {
   const named = await envLog($)
@@ -973,6 +985,56 @@ async function proof($: EngineInterface, line: string) {
   if (!path) return
   proofLines.push(`${new Date().toISOString()} ${line}`)
   await $.fs.write(path, proofLines.slice(-200).join('\n') + '\n').catch(() => undefined)
+}
+
+// The decision log (EFR-13): each DecisionEvent decide() makes, one JSON line, for judge-core's scorecard. It holds
+// levels, odds, time and tokens, never the message: the transcript has that, under the same session id.
+const DECISIONS_KEPT_DAYS = 90
+let decisionsFile = ''
+let decisionLines: string[] = []
+let decisionsSwept = false
+let decisionsQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * Adds one decision to this chat's file for the day: <XDG_STATE_HOME, else ~/.local/state>/effortless/claude-code/
+ * <YYYY-MM-DD>-<session id>.jsonl (UTC), beside the window clients' <harness>-events.jsonl. $.fs has no append and a
+ * read or write over 4 MiB rejects, so each chat rewrites a file of its own whole (no two sessions write one file).
+ * Writes run one at a time and the prompt never waits for one. A write that fails keeps its line for the next write; a
+ * file that is there but cannot be read is left alone, and the line is dropped.
+ */
+function recordDecision($: EngineInterface, event: DecisionEvent): Promise<unknown> {
+  decisionsQueue = decisionsQueue.then(() => writeDecision($, event)).catch(() => undefined)
+  return decisionsQueue
+}
+
+async function writeDecision($: EngineInterface, event: DecisionEvent) {
+  const state = (await envState($)) || ((home => home && `${home}/.local/state`)(await homeDir($)))
+  // The id names the file: anything but a plain id is not written.
+  if (!state || !/^[\w-]+$/.test(event.session)) return
+  const dir = `${state}/effortless/claude-code`
+  if (!decisionsSwept) {
+    decisionsSwept = true
+    await sweepDecisions($, dir, event.at).catch(() => undefined)
+  }
+  const file = `${dir}/${new Date(event.at * 1000).toISOString().slice(0, 10)}-${event.session}.jsonl`
+  if (file !== decisionsFile) {
+    // This load's first line in the file (a new day, a reload, a resumed chat): what it holds stays. A file that is
+    // there but cannot be read throws here, so it is never written over.
+    const held = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
+    decisionsFile = file
+    decisionLines = held.split('\n').filter(Boolean)
+  }
+  decisionLines.push(JSON.stringify(event))
+  await $.fs.write(file, decisionLines.join('\n') + '\n')
+}
+
+/** Removes this log's own files older than DECISIONS_KEPT_DAYS, once per load; nothing else in the folder is touched. */
+async function sweepDecisions($: EngineInterface, dir: string, now: number) {
+  const cutoff = new Date((now - DECISIONS_KEPT_DAYS * 86_400) * 1000).toISOString().slice(0, 10)
+  for (const f of await $.fs.list(dir)) {
+    const day = f.name.match(/^(\d{4}-\d{2}-\d{2})-[\w-]+\.jsonl$/)?.[1]
+    if (f.kind === 'file' && day && day < cutoff) await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
+  }
 }
 
 // The effort the engine itself last asked for on the main loop (the app's setting; this mod only
@@ -2257,6 +2319,8 @@ async function writeRenderLog($: EngineInterface) {
 }
 let lastRenderAt = 0
 let loadedSession = '-'
+// The whole id: decisions are recorded under it, so they can be found again beside the chat's transcript.
+let sessionId = ''
 // When this module loaded, for the render log's "first draw" line.
 let loadedAt = Date.now()
 let firstDrawLogged = false
@@ -3800,6 +3864,7 @@ export const register: Register = (on, options) => {
     ])
     // Which chat this load serves, and when it started: each chat has its own render log.
     loadedSession = String(sid).slice(0, 8)
+    sessionId = String(sid)
     // Settings the app had no /config row for (see saveSetting), over the ones it passed in.
     if (kept && typeof kept === 'object' && Object.keys(kept).length) {
       config = readConfig({ ...pluginOptions, ...kept })
@@ -4115,10 +4180,11 @@ Saved to ${out}.md and .json` }
           bare,
           manual: before?.by === 'manual',
           harness: 'claude-code',
-          session: loadedSession,
+          session: sessionId,
         },
         judgePorts($, await judgeKey($), glow),
       )
+      void recordDecision($, d.event)
       if (d.by === 'phase') {
         const at = await pickPhase($, d.why, d.effort)
         await countPrompt($, inUse !== 'haiku' ? at : undefined, 'phase', 0, 0)

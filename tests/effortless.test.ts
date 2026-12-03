@@ -191,6 +191,112 @@ describe('auto', () => {
     expect(applied().length).toBe(2)
   })
 
+  // EFR-13: every decision is kept, one JSON line in a file of the chat's own per day, for judge-core's scorecard.
+  const DECISIONS = '/h/.local/state/effortless/claude-code'
+  /** A home with these files in it; `broken` makes the log's writes throw, or a file that is there unreadable. */
+  const decisionLog = (on: On, files: Record<string, string>, broken: { write: boolean; read?: string } = { write: false }) => {
+    engine(on, { HOME: '/h' })
+    on('session.id', () => ({ value: 'sess-1' }) as never)
+    on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
+    on('fs.exists', (_$, e) => ({ value: e.path in files }) as never)
+    on('fs.read', (_$, e) => {
+      if (e.path in files && e.path !== broken.read) return { value: files[e.path] } as never
+      throw new Error(e.path === broken.read ? 'EACCES' : 'ENOENT')
+    })
+    on('fs.write', (_$, e) => {
+      if (broken.write && e.path.startsWith(DECISIONS)) throw new Error('read-only')
+      files[e.path] = e.text
+      return { value: undefined } as never
+    })
+    on('fs.list', (_$, e) => ({
+      value: Object.keys(files).filter(p => p.startsWith(`${e.path}/`)).map(p => ({ name: p.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })),
+    }) as never)
+    on('fs.remove', (_$, e) => {
+      delete files[e.path]
+      return { value: undefined } as never
+    })
+    return recordSteps(on)
+  }
+  /** The lines of the chat's file for today, once `n` of them have landed (the prompt does not wait for the write). */
+  const logged = async (files: Record<string, string>, n: number) => {
+    const file = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1.jsonl`
+    for (let i = 0; i < 20 && (files[file] ?? '').split('\n').filter(Boolean).length < n; i++) await new Promise(r => setTimeout(r, 10))
+    return (files[file] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+  }
+
+  test('each decision is written to the chat\'s file for the day: levels, odds and time, never the message', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny","sure":0.8}')
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    const lines = await logged(files, 2)
+    expect(lines).toEqual([
+      expect.objectContaining({ v: 1, harness: 'claude-code', session: 'sess-1', decided: 'low', by: 'haiku', auto: true, at: expect.any(Number) }),
+      expect.objectContaining({ decided: 'low', by: 'rule', auto: true }),
+    ])
+    expect(lines[0].judge).toMatchObject({ haiku: { effort: 'low', sure: 0.8 }, leaned: 'low', bounded: 'low', capped: 'low' })
+    const file = Object.keys(files).find(p => p.startsWith(DECISIONS)) ?? ''
+    expect(files[file]).not.toContain('rename')
+  })
+
+  test('the log keeps what the chat\'s file held, never writes over one it cannot read, and a failed write stops nothing', async ($, on) => {
+    const today = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1.jsonl`
+    // A reload or a resumed chat: the file already holds a line.
+    const files: Record<string, string> = { [today]: '{"v":1,"decided":"high"}\n' }
+    const broken = { write: true }
+    const sent = decisionLog(on, files, broken)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    // The write failed: the prompt still went out at the judged level, and the file is as it was.
+    expect(sent.at(-1)?.effort).toBe('low')
+    expect(files[today]).toBe('{"v":1,"decided":"high"}\n')
+    // The next write carries the line that failed too.
+    broken.write = false
+    await $.prompt.submit({ text: 'and the other one in that file', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect((await logged(files, 3)).map(l => l.decided)).toEqual(['high', 'low', 'low'])
+  })
+
+  test('a chat file that is there but cannot be read is left alone', async ($, on) => {
+    const today = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1.jsonl`
+    const files: Record<string, string> = { [today]: 'held\n' }
+    decisionLog(on, files, { write: false, read: today })
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    await new Promise(r => setTimeout(r, 50))
+    expect(files[today]).toBe('held\n')
+  })
+
+  test('files of the log older than 90 days are removed, and nothing else in the folder', async ($, on) => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10)
+    const files: Record<string, string> = {
+      [`${DECISIONS}/${day(120)}-sess-0.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(30)}-sess-0.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-notes.txt`]: 'mine',
+      [`${DECISIONS}/old-${day(120)}-sess-0.jsonl`]: '{}\n',
+    }
+    decisionLog(on, files)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    await logged(files, 1)
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS)).sort()).toEqual([
+      `${DECISIONS}/${day(0)}-sess-1.jsonl`,
+      `${DECISIONS}/${day(120)}-notes.txt`,
+      `${DECISIONS}/${day(30)}-sess-0.jsonl`,
+      `${DECISIONS}/old-${day(120)}-sess-0.jsonl`,
+    ].sort())
+  })
+
   // EFR-11, measured on 2.1.330: a chat reopened in a new process (`claude --resume` after its process died mid-turn)
   // starts with the app's "Continue from where you left off.", which nobody typed. The new load had no pick, so the
   // whole turn went out at the app's effort (medium) instead of the level the chat was on.
