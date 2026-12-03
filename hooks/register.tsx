@@ -462,11 +462,12 @@ async function decideCarried($: EngineInterface) {
       rules: false,
       bare: false,
       harness: 'claude-code',
-      session: sessionId,
+      session: await chatId($),
     },
     judgePorts($, await judgeKey($)),
   )
-  void recordDecision($, d.event)
+  // Haiku runs at no effort: nothing was decided for it.
+  if (inUse !== 'haiku') void recordDecision($, d.event)
   await afterJev($, d.by === 'jev')
   const verdict = d.verdict
   await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, d.event.judge?.ms ?? 0, d.event.judge?.tokens ?? 0)
@@ -996,11 +997,12 @@ let decisionsSwept = false
 let decisionsQueue: Promise<unknown> = Promise.resolve()
 
 /**
- * Adds one decision to this chat's file for the day: <XDG_STATE_HOME, else ~/.local/state>/effortless/claude-code/
- * <YYYY-MM-DD>-<session id>.jsonl (UTC), beside the window clients' <harness>-events.jsonl. $.fs has no append and a
- * read or write over 4 MiB rejects, so each chat rewrites a file of its own whole (no two sessions write one file).
- * Writes run one at a time and the prompt never waits for one. A write that fails keeps its line for the next write; a
- * file that is there but cannot be read is left alone, and the line is dropped.
+ * Adds one decision to this load's file for the day: <XDG_STATE_HOME, else ~/.local/state>/effortless/claude-code/
+ * <YYYY-MM-DD>-<session id>-<load time>.jsonl (UTC), beside the window clients' <harness>-events.jsonl. $.fs has no
+ * append and a read or write over 4 MiB rejects, so each load rewrites a file of its own whole: no other chat, process
+ * (a second `claude --resume` of the chat) or reload writes it, and nothing on disk is read back or written over.
+ * Writes run one at a time and the prompt never waits for one. A write that fails keeps its line for the next write to
+ * the same file.
  */
 function recordDecision($: EngineInterface, event: DecisionEvent): Promise<unknown> {
   decisionsQueue = decisionsQueue.then(() => writeDecision($, event)).catch(() => undefined)
@@ -1016,23 +1018,22 @@ async function writeDecision($: EngineInterface, event: DecisionEvent) {
     decisionsSwept = true
     await sweepDecisions($, dir, event.at).catch(() => undefined)
   }
-  const file = `${dir}/${new Date(event.at * 1000).toISOString().slice(0, 10)}-${event.session}.jsonl`
+  const file = `${dir}/${new Date(event.at * 1000).toISOString().slice(0, 10)}-${event.session}-${loadedAt}.jsonl`
   if (file !== decisionsFile) {
-    // This load's first line in the file (a new day, a reload, a resumed chat): what it holds stays. A file that is
-    // there but cannot be read throws here, so it is never written over.
-    const held = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
     decisionsFile = file
-    decisionLines = held.split('\n').filter(Boolean)
+    decisionLines = []
   }
   decisionLines.push(JSON.stringify(event))
-  await $.fs.write(file, decisionLines.join('\n') + '\n')
+  // Written whole beside the file, then moved over it in one step: a crash mid-write leaves the last whole copy.
+  await $.fs.write(`${file}.tmp`, decisionLines.join('\n') + '\n')
+  await $.fs.rename(`${file}.tmp`, file)
 }
 
 /** Removes this log's own files older than DECISIONS_KEPT_DAYS, once per load; nothing else in the folder is touched. */
 async function sweepDecisions($: EngineInterface, dir: string, now: number) {
   const cutoff = new Date((now - DECISIONS_KEPT_DAYS * 86_400) * 1000).toISOString().slice(0, 10)
   for (const f of await $.fs.list(dir)) {
-    const day = f.name.match(/^(\d{4}-\d{2}-\d{2})-[\w-]+\.jsonl$/)?.[1]
+    const day = f.name.match(/^(\d{4}-\d{2}-\d{2})-[\w-]+\.jsonl(?:\.tmp)?$/)?.[1]
     if (f.kind === 'file' && day && day < cutoff) await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
   }
 }
@@ -2319,8 +2320,10 @@ async function writeRenderLog($: EngineInterface) {
 }
 let lastRenderAt = 0
 let loadedSession = '-'
-// The whole id: decisions are recorded under it, so they can be found again beside the chat's transcript.
+// The whole id: decisions are recorded under it, so they can be found again beside the chat's transcript. Asked for
+// when it is not known yet: /reload-plugins loads the module again with no session start.
 let sessionId = ''
+const chatId = async ($: EngineInterface) => (sessionId ||= String(await $.session.id().catch(() => '')))
 // When this module loaded, for the render log's "first draw" line.
 let loadedAt = Date.now()
 let firstDrawLogged = false
@@ -4180,11 +4183,12 @@ Saved to ${out}.md and .json` }
           bare,
           manual: before?.by === 'manual',
           harness: 'claude-code',
-          session: sessionId,
+          session: await chatId($),
         },
         judgePorts($, await judgeKey($), glow),
       )
-      void recordDecision($, d.event)
+      // Only a level Auto applies is a decision: not with Auto on for the model alone, nor on Haiku.
+      if (wantsEffort && inUse !== 'haiku') void recordDecision($, d.event)
       if (d.by === 'phase') {
         const at = await pickPhase($, d.why, d.effort)
         await countPrompt($, inUse !== 'haiku' ? at : undefined, 'phase', 0, 0)

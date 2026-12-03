@@ -191,21 +191,21 @@ describe('auto', () => {
     expect(applied().length).toBe(2)
   })
 
-  // EFR-13: every decision is kept, one JSON line in a file of the chat's own per day, for judge-core's scorecard.
+  // EFR-13: every decision is kept, one JSON line in a file of this load's own per day, for judge-core's scorecard.
   const DECISIONS = '/h/.local/state/effortless/claude-code'
-  /** A home with these files in it; `broken` makes the log's writes throw, or a file that is there unreadable. */
-  const decisionLog = (on: On, files: Record<string, string>, broken: { write: boolean; read?: string } = { write: false }) => {
-    engine(on, { HOME: '/h' })
+  /** A home with these files in it, the chat on `model`; `broken.write` makes the log's writes throw. */
+  const decisionLog = (on: On, files: Record<string, string>, broken = { write: false }, model = 'claude-opus-5-5') => {
+    engine(on, { HOME: '/h' }, model)
     on('session.id', () => ({ value: 'sess-1' }) as never)
     on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
-    on('fs.exists', (_$, e) => ({ value: e.path in files }) as never)
-    on('fs.read', (_$, e) => {
-      if (e.path in files && e.path !== broken.read) return { value: files[e.path] } as never
-      throw new Error(e.path === broken.read ? 'EACCES' : 'ENOENT')
-    })
     on('fs.write', (_$, e) => {
       if (broken.write && e.path.startsWith(DECISIONS)) throw new Error('read-only')
       files[e.path] = e.text
+      return { value: undefined } as never
+    })
+    on('fs.rename', (_$, e) => {
+      files[e.to] = files[e.from] ?? ''
+      delete files[e.from]
       return { value: undefined } as never
     })
     on('fs.list', (_$, e) => ({
@@ -217,18 +217,24 @@ describe('auto', () => {
     })
     return recordSteps(on)
   }
-  /** The lines of the chat's file for today, once `n` of them have landed (the prompt does not wait for the write). */
+  /** The lines in today's log files of chat sess-1, once `n` have landed (the prompt does not wait for the write). */
   const logged = async (files: Record<string, string>, n: number) => {
-    const file = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1.jsonl`
-    for (let i = 0; i < 20 && (files[file] ?? '').split('\n').filter(Boolean).length < n; i++) await new Promise(r => setTimeout(r, 10))
-    return (files[file] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
+    const today = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1-`
+    const lines = () =>
+      Object.keys(files)
+        .filter(p => p.startsWith(today) && p.endsWith('.jsonl'))
+        .flatMap(p => (files[p] ?? '').split('\n').filter(Boolean))
+        .map(l => JSON.parse(l))
+    for (let i = 0; i < 20 && lines().length < n; i++) await new Promise(r => setTimeout(r, 10))
+    return lines()
   }
+  const START = { cwd: '.', surface: 'terminal', isInteractive: true } as never
 
-  test('each decision is written to the chat\'s file for the day: levels, odds and time, never the message', async ($, on) => {
+  test('each decision is written to this load\'s file for the day: levels, odds and time, never the message', async ($, on) => {
     const files: Record<string, string> = {}
     decisionLog(on, files)
     judgeSays(on, '{"model":"opus","effort":"low","why":"tiny","sure":0.8}')
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.session.start(START)
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await step($)
     await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
@@ -239,61 +245,90 @@ describe('auto', () => {
       expect.objectContaining({ decided: 'low', by: 'rule', auto: true }),
     ])
     expect(lines[0].judge).toMatchObject({ haiku: { effort: 'low', sure: 0.8 }, leaned: 'low', bounded: 'low', capped: 'low' })
-    const file = Object.keys(files).find(p => p.startsWith(DECISIONS)) ?? ''
-    expect(files[file]).not.toContain('rename')
+    const written = Object.keys(files).filter(p => p.startsWith(DECISIONS))
+    // One file, written whole beside it and moved over it: no copy is left behind.
+    expect(written).toEqual([expect.stringMatching(/\/\d{4}-\d{2}-\d{2}-sess-1-\d+\.jsonl$/)])
+    expect(files[written[0] ?? '']).not.toContain('rename')
   })
 
-  test('the log keeps what the chat\'s file held, never writes over one it cannot read, and a failed write stops nothing', async ($, on) => {
-    const today = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1.jsonl`
-    // A reload or a resumed chat: the file already holds a line.
-    const files: Record<string, string> = { [today]: '{"v":1,"decided":"high"}\n' }
+  test('a log write that fails stops nothing, and its line goes out with the next write', async ($, on) => {
+    const files: Record<string, string> = {}
     const broken = { write: true }
     const sent = decisionLog(on, files, broken)
     judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.session.start(START)
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await step($)
-    // The write failed: the prompt still went out at the judged level, and the file is as it was.
     expect(sent.at(-1)?.effort).toBe('low')
-    expect(files[today]).toBe('{"v":1,"decided":"high"}\n')
-    // The next write carries the line that failed too.
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
     broken.write = false
-    await $.prompt.submit({ text: 'and the other one in that file', wait: false, origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
     await step($)
-    expect((await logged(files, 3)).map(l => l.decided)).toEqual(['high', 'low', 'low'])
+    expect((await logged(files, 2)).map(l => l.by)).toEqual(['haiku', 'rule'])
   })
 
-  test('a chat file that is there but cannot be read is left alone', async ($, on) => {
-    const today = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1.jsonl`
-    const files: Record<string, string> = { [today]: 'held\n' }
-    decisionLog(on, files, { write: false, read: today })
+  // /reload-plugins loads the module again with no session start (see afterLoad).
+  test('after a reload with no session start, decisions are still written under the whole chat id', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files)
     judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await step($)
-    await new Promise(r => setTimeout(r, 50))
-    expect(files[today]).toBe('held\n')
+    expect(await logged(files, 1)).toEqual([expect.objectContaining({ session: 'sess-1', decided: 'low', by: 'haiku' })])
+  })
+
+  test('a Haiku chat writes no decision: it runs at no effort', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files, { write: false }, 'claude-haiku-5-5')
+    judgeSays(on, '{"model":"haiku","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await new Promise(r => setTimeout(r, 100))
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
+  })
+
+  test('a message typed mid-turn that starts its own turn and needs the judge: the judged level goes out and is logged', async ($, on) => {
+    const files: Record<string, string> = {}
+    const sent = decisionLog(on, files)
+    const asked = judgeSays(on, '{"model":"opus","effort":"high","why":"x"}')
+    on('turn.complete', () => ({ text: '' }) as never)
+    const stepIn = async (turnId: string) => {
+      for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', effort: 'medium', messageCount: 1 })) {
+        // drain
+      }
+    }
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await stepIn('t1')
+    await $.prompt.submit({ text: 'also split the parser into two files', wait: false, turnId: 't1', origin: { kind: 'composer' } } as never)
+    await $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
+    // The typed message runs as t2: no prompt.submit starts it, so it is decided at t2's first request.
+    await stepIn('t2')
+    expect(asked.length).toBe(1)
+    expect(sent.map(s => s.effort)).toEqual(['low', 'high'])
+    expect((await logged(files, 2)).map(l => [l.by, l.decided])).toEqual([['rule', 'low'], ['haiku', 'high']])
   })
 
   test('files of the log older than 90 days are removed, and nothing else in the folder', async ($, on) => {
     const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10)
     const files: Record<string, string> = {
-      [`${DECISIONS}/${day(120)}-sess-0.jsonl`]: '{}\n',
-      [`${DECISIONS}/${day(30)}-sess-0.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-sess-0-1.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-sess-0-2.jsonl.tmp`]: '{}\n',
+      [`${DECISIONS}/${day(30)}-sess-0-1.jsonl`]: '{}\n',
       [`${DECISIONS}/${day(120)}-notes.txt`]: 'mine',
-      [`${DECISIONS}/old-${day(120)}-sess-0.jsonl`]: '{}\n',
+      [`${DECISIONS}/old-${day(120)}-sess-0-1.jsonl`]: '{}\n',
     }
     decisionLog(on, files)
     judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.session.start(START)
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await step($)
-    await logged(files, 1)
-    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS)).sort()).toEqual([
-      `${DECISIONS}/${day(0)}-sess-1.jsonl`,
+    expect(await logged(files, 1)).toHaveLength(1)
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS) && !p.includes('-sess-1-')).sort()).toEqual([
       `${DECISIONS}/${day(120)}-notes.txt`,
-      `${DECISIONS}/${day(30)}-sess-0.jsonl`,
-      `${DECISIONS}/old-${day(120)}-sess-0.jsonl`,
+      `${DECISIONS}/${day(30)}-sess-0-1.jsonl`,
+      `${DECISIONS}/old-${day(120)}-sess-0-1.jsonl`,
     ].sort())
   })
 

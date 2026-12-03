@@ -137,7 +137,7 @@ claude plugin install effortless@effortless-fork
 | 判定役の判断（任意、3章） | `/home/hadas/.claude/effortless-proof.log` | 1行1件。`judged by haiku in 985 ms: …`、`request 0 (…): effort low -> high sent`、`response 1 at high: …` |
 | 帯の描画の記録 | `/home/hadas/.claude/effortless-render-<チャットID先頭8文字>.log` | チャットごとに1ファイル。effort の集計には使わない |
 | いま送っている effort（ステータスライン用） | `/home/hadas/.claude/effortless-applied-<チャットID>.json` | チャットごとに1ファイル。形は下の「ステータスライン用の state」 |
-| 判定ログ（Auto が水準を決めるたびに1行） | `/home/hadas/.local/state/effortless/claude-code/<日付>-<チャットID>.jsonl` | チャットごと・日ごとに1ファイル。形は下の「判定ログ」 |
+| 判定ログ（Auto が水準を決めるたびに1行） | `/home/hadas/.local/state/effortless/claude-code/<日付>-<チャットID>-<読み込んだ時刻>.jsonl` | チャットの読み込みごと・日ごとに1ファイル。形は下の「判定ログ」 |
 
 ### ステータスライン用の state
 
@@ -161,7 +161,7 @@ claude plugin install effortless@effortless-fork
 
 Auto がメッセージの水準を決めるたびに、その判定を1行の JSON で書き足す（EFR-13）。中身は `hooks/judge-core.ts` の `DecisionEvent` そのもので、水準・確率・かかった時間・トークン数だけを持つ。メッセージ・会話の文・キーは書かない。
 
-置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>.jsonl`。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。
+置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットの読み込みごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>-<読み込んだ時刻のミリ秒>.jsonl`。設定の保存・更新・`/reload-plugins` で plugin が読み込み直されると、同じチャットでも次のファイルに移る。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。
 
 ```json
 {"v":1,"harness":"claude-code","session":"7f3c…","at":1796300000,"decided":"high","by":"jev","auto":true,"judge":{"ms":240,"tokens":530,"jev":{"choice":"high","sure":0.82,"continues_work":0.1,"needs_lookup":0.9,"p":{"low":0,"medium":0.12,"high":0.82,"xhigh":0.06,"max":0}},"leaned":"high","bounded":"high","capped":"high"}}
@@ -178,12 +178,12 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 
 書き方の決まりは次のとおり。
 
-- プロンプトは書き込みを待たない。書けなかった行は捨てず、そのチャットの次の判定のときに一緒に書く（同じプロセスが動いている間だけ）
-- 1つのファイルを書くのは1つのチャットだけなので、並んで動くチャットどうしで行が消し合わない。Claude Code の `$.fs` には追記が無く、毎回ファイル全体を書き直すため、この分け方にしている
-- 再読み込みや `--resume` のあとは、ファイルにある行を読んでから足す。ファイルがあるのに読めないときは書かない（上書きしない）
-- 読み込みのたびに1回、90日より古い日付のファイルを消す。消すのは `<YYYY-MM-DD>-<ID>.jsonl` の形の名前だけで、フォルダの他のファイルには触らない
+- プロンプトは書き込みを待たない。書けなかった行は捨てず、同じファイルへの次の書き込みで一緒に書く。日付が変わる・plugin が読み込み直される・プロセスが終わると、まだ書けていない行は消える
+- Claude Code の `$.fs` には追記が無いので、毎回ファイル全体を書き直す。1つのファイルを書くのは1回の読み込みだけなので、並んで動くチャットや、同じチャットを開いた2つ目のプロセス（`claude --resume`）と行が消し合わない。ディスクにある行を読み戻すことも無い
+- 書き直しは、隣の `.jsonl.tmp` に書いてから元の名前へ一度に移す。書いている途中でプロセスが落ちても、前に書き終えた分は残る
+- 読み込みのたびに1回、90日より古い日付のファイルを消す。消すのは `<YYYY-MM-DD>-<ID>.jsonl` と、その `.tmp` の形の名前だけで、フォルダの他のファイルには触らない
 
-記録しないものもある。実際に送った effort は記録しない。正本はトランスクリプトの `api-request` 行のまま。判定役を通らずに水準が決まる次の場合も、行は書かれない。
+記録しないものもある。実際に送った effort は記録しない。正本はトランスクリプトの `api-request` 行のまま。Haiku のチャット（effort が無い）と、Auto をモデルにだけ使っているとき（effort を変えない）も書かない。判定役を通らずに水準が決まる次の場合も、行は書かれない。
 
 - ターンの途中で打ったメッセージが水準を名指ししたとき
 - 段階の表にあるスキルを打ったとき（段階の表が決める）

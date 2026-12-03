@@ -80,7 +80,7 @@ claude plugin marketplace remove effortless-fork
 | `/home/hadas/.claude/effortless-render-*.log` | チャットごとの描画の記録 |
 | `/home/hadas/.claude/effortless-applied-*.json` | チャットごとに、最後に送った effort と自動か手動か（install.md「ステータスライン用の state」） |
 | `/home/hadas/.claude/effortless-proof.log` | install.md 3章の記録（有効にした場合） |
-| `/home/hadas/.local/state/effortless/claude-code/` | 判定ログ（install.md「判定ログ」）。チャットごと・日ごとの `.jsonl`。90日より古い分は次に読み込んだときに消えるが、外したあとは消えずに残る |
+| `/home/hadas/.local/state/effortless/claude-code/` | 判定ログ（install.md「判定ログ」）。チャットの読み込みごと・日ごとの `.jsonl`。90日より古い分は次に読み込んだときに消えるが、外したあとは消えずに残る |
 | `/home/hadas/.config/jev/.env` | セットアップや Judge のカードで Jev のキーを貼った場合だけ。キーが平文で入っている |
 
 消す前に一覧を見る。

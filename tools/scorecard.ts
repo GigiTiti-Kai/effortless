@@ -27,7 +27,7 @@ export function readEvents(folder: string, since = 0): (DecisionEvent | AppliedE
 
 if (import.meta.main) {
   const { values, positionals } = parseArgs({ options: { since: { type: 'string' } }, allowPositionals: true })
-  const folder = positionals[0] ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'effortless')
+  const folder = positionals[0] ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'effortless')
   const since = values.since ? Date.parse(`${values.since}T00:00:00Z`) / 1000 : 0
   if (Number.isNaN(since)) throw new Error(`--since wants a date such as 2026-11-15, not ${values.since}`)
   console.log(JSON.stringify(scorecard(readEvents(folder, since)), null, 2))
