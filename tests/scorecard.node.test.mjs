@@ -1,9 +1,11 @@
 // tools/scorecard.ts reads the decision logs as they lie on disk: Claude Code's chat files in claude-code/ and the window
 // clients' <harness>-events.jsonl beside them.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 import { scorecard } from '../hooks/judge-core.ts'
@@ -28,6 +30,22 @@ test('the scorecard reads every harness\'s records, from a date on, and skips li
     const recent = scorecard(readEvents(dir, at - 86_400))
     assert.equal(recent.decisions, 3)
     assert.deepEqual(recent.counts.map(c => `${c.harness} ${c.by} ${c.effort}`).sort(), ['claude-code jev high', 'claude-code rule low', 'codex named max'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('--harness keeps one harness: Codex\'s Jev odds do not land in Claude Code\'s', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'effortless-scorecard-'))
+  try {
+    const line = (harness, pMax) => JSON.stringify({ v: 1, harness, session: 's', at: 1_796_000_000, decided: 'high', by: 'jev', auto: true, judge: { ms: 1, tokens: 1, jev: { choice: 'high', p: { max: pMax } } } })
+    mkdirSync(join(dir, 'claude-code'))
+    writeFileSync(join(dir, 'claude-code', '2026-12-01-s-1796000000000.jsonl'), line('claude-code', 0.1) + '\n')
+    writeFileSync(join(dir, 'codex-events.jsonl'), line('codex', 0.3) + '\n')
+    const script = fileURLToPath(new URL('../tools/scorecard.ts', import.meta.url))
+    const run = (...args) => JSON.parse(execFileSync(process.execPath, [script, ...args, dir], { encoding: 'utf8' }))
+    assert.deepEqual(run().jev.max, [0, 1, 0, 1, 0, 0, 0, 0, 0, 0])
+    assert.deepEqual(run('--harness', 'claude-code').jev.max, [0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -382,12 +382,13 @@ let carried: string[] = []
 let freshTurn = false
 
 /** Thanks: low within Min and Max. A go-ahead: the session's own effort, so nothing is rewritten. No judge either way. */
-async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)) {
+async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)): Promise<Effort | undefined> {
   const inUse = await sessionModel($)
   await choose($, effort ? { model: inUse, effort, why: thanks ? 'thanks' : 'a go-ahead: the session effort', by: 'rule' } : null)
   if (routed) routed = null
   await countPrompt($, inUse !== 'haiku' ? effort : undefined, 'rule', 0, 0)
   void proof($, `${thanks ? 'thanks' : 'follow-up'} "${said.slice(0, 50)}": ${effort ?? 'the session effort (not seen yet)'} by rule, no judge`)
+  return effort
 }
 
 /** The session's own effort, when the engine has said it. */
@@ -403,6 +404,8 @@ async function pickPhase($: EngineInterface, why: string, decided?: Effort): Pro
   const effort = decided ?? capped(bounded(phaseNow.effort, config.floor, config.ceiling), (await read($, saveUntil)) !== null)
   await choose($, { model: inUse, effort, why, by: 'phase' })
   if (routed) routed = null
+  // decide() logged the phase it decided; one a skill or a turn nobody typed starts is logged here.
+  if (decided === undefined) await recordPick($, effort, 'phase')
   return effort
 }
 
@@ -439,6 +442,7 @@ async function decideCarried($: EngineInterface) {
   if (named) {
     await choose($, { model: inUse, effort: named, why: 'you asked for it', by: 'named' })
     await countPrompt($, inUse !== 'haiku' ? named : undefined, 'named', 0, 0)
+    if (inUse !== 'haiku') await recordPick($, named, 'named')
     void proof($, `turn started by a message typed mid-turn: named level ${named}, no judge`)
     return
   }
@@ -450,7 +454,11 @@ async function decideCarried($: EngineInterface) {
     return
   }
   // Only go-aheads or thanks were typed: the same rules as for a message that starts a turn.
-  if (!texts.length) return pickByRule($, all.every(isThanks), all.join(' '))
+  if (!texts.length) {
+    const at = await pickByRule($, all.every(isThanks), all.join(' '))
+    if (inUse !== 'haiku') await recordPick($, at, 'rule')
+    return
+  }
   // The judge through decide() with its rules off (they ran above): the same askJudges and settle, and a record.
   const d = await decide(
     {
@@ -1009,6 +1017,13 @@ function recordDecision($: EngineInterface, event: DecisionEvent): Promise<unkno
   return decisionsQueue
 }
 
+/** A level set without decide() (a phase a skill or a turn nobody typed starts, a turn a typed message started, a level
+ * named with a typed skill), logged the way decide() logs a phase, a rule or a named level. */
+async function recordPick($: EngineInterface, decided: Effort | undefined, by: 'phase' | 'rule' | 'named') {
+  const at = Math.floor(Date.now() / 1000)
+  void recordDecision($, { v: 1, harness: 'claude-code', session: await chatId($), at, decided: decided ?? null, by, auto: by !== 'named' })
+}
+
 async function writeDecision($: EngineInterface, event: DecisionEvent) {
   const state = (await envState($)) || ((home => home && `${home}/.local/state`)(await homeDir($)))
   // The id names the file: anything but a plain id is not written.
@@ -1031,11 +1046,14 @@ async function writeDecision($: EngineInterface, event: DecisionEvent) {
   await $.fs.rename(`${file}.tmp`, file)
 }
 
-/** Removes this log's own files older than DECISIONS_KEPT_DAYS, once per load; nothing else in the folder is touched. */
+/**
+ * Removes this log's own files older than DECISIONS_KEPT_DAYS, once per load: only names writeDecision gives, the load
+ * time in 13 digits included, so a file someone else put in the folder (a backup, notes) is left alone.
+ */
 async function sweepDecisions($: EngineInterface, dir: string, now: number) {
   const cutoff = new Date((now - DECISIONS_KEPT_DAYS * 86_400) * 1000).toISOString().slice(0, 10)
   for (const f of await $.fs.list(dir)) {
-    const day = f.name.match(/^(\d{4}-\d{2}-\d{2})-[\w-]+\.jsonl(?:\.tmp)?$/)?.[1]
+    const day = f.name.match(/^(\d{4}-\d{2}-\d{2})-[\w-]+-\d{13}\.jsonl(?:\.tmp)?$/)?.[1]
     if (f.kind === 'file' && day && day < cutoff) await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
   }
 }
@@ -4131,6 +4149,8 @@ Saved to ${out}.md and .json` }
     if (skill && e.turnId === undefined && wantsEffort && phaseOf(config.phases, skill.name)) {
       const named = namedEffort(e.text)
       if (named) await choose($, { model: await sessionModel($), effort: named, why: 'you asked for it', by: 'named' })
+      // Logged here only when named: else the phase is logged when the skill's text loads (pickPhase).
+      if (named && keyOf(modelId) !== 'haiku') await recordPick($, named, 'named')
       void proof($, `typed /${skill.name}: ${named ? `named level ${named}` : 'the phase table decides'}, no judge`)
       return next(e)
     }

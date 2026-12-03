@@ -335,11 +335,13 @@ describe('auto', () => {
   test('files of the log older than 90 days are removed, and nothing else in the folder', async ($, on) => {
     const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10)
     const files: Record<string, string> = {
-      [`${DECISIONS}/${day(120)}-sess-0-1.jsonl`]: '{}\n',
-      [`${DECISIONS}/${day(120)}-sess-0-2.jsonl.tmp`]: '{}\n',
-      [`${DECISIONS}/${day(30)}-sess-0-1.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-sess-0-1796000000000.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-sess-0-1796000000001.jsonl.tmp`]: '{}\n',
+      [`${DECISIONS}/${day(30)}-sess-0-1796000000000.jsonl`]: '{}\n',
+      // Not names the log gives (no load time): someone else's, kept whatever their date.
+      [`${DECISIONS}/${day(120)}-backup.jsonl`]: '{}\n',
       [`${DECISIONS}/${day(120)}-notes.txt`]: 'mine',
-      [`${DECISIONS}/old-${day(120)}-sess-0-1.jsonl`]: '{}\n',
+      [`${DECISIONS}/old-${day(120)}-sess-0-1796000000000.jsonl`]: '{}\n',
     }
     decisionLog(on, files)
     judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
@@ -348,9 +350,10 @@ describe('auto', () => {
     await step($)
     expect(await logged(files, 1)).toHaveLength(1)
     expect(Object.keys(files).filter(p => p.startsWith(DECISIONS) && !p.includes('-sess-1-')).sort()).toEqual([
+      `${DECISIONS}/${day(120)}-backup.jsonl`,
       `${DECISIONS}/${day(120)}-notes.txt`,
-      `${DECISIONS}/${day(30)}-sess-0-1.jsonl`,
-      `${DECISIONS}/old-${day(120)}-sess-0-1.jsonl`,
+      `${DECISIONS}/${day(30)}-sess-0-1796000000000.jsonl`,
+      `${DECISIONS}/old-${day(120)}-sess-0-1796000000000.jsonl`,
     ].sort())
   })
 
@@ -4109,8 +4112,8 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
   })
 
   /** The engine beneath: judge low, every request recorded with the effort it carried, a Skill call that expands the skill. */
-  function rig($: Engine, on: On, model = 'claude-opus-5-5') {
-    engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
+  function rig($: Engine, on: On, model = 'claude-opus-5-5', env: Record<string, string> = {}) {
+    engine(on, { EFFORTLESS_LOG: '/x/proof.log', ...env }, model)
     mock.clock(on)
     const asked: string[] = []
     on('model.complete', (_$, e) => {
@@ -4319,6 +4322,54 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     await r.at('t2', 0)
     expect(r.sent).toEqual(['xhigh', 'xhigh'])
     expect(await r.debug()).toContain('phase: design (xhigh)')
+  })
+
+  // EFR-13: levels set outside decide() are logged too. The rig's files, with the log's folder under /s.
+  const loggedIn = async (r: ReturnType<typeof rig>, n: number) => {
+    const lines = () =>
+      Object.keys(r.written)
+        .filter(p => p.startsWith('/s/effortless/claude-code/') && p.endsWith('.jsonl'))
+        .flatMap(p => (r.written[p] ?? '').split('\n').filter(Boolean))
+        .map(l => JSON.parse(l) as { by: string; decided: string | null; auto: boolean })
+    for (let i = 0; i < 20 && lines().length < n; i++) await new Promise(res => setTimeout(res, 10))
+    return lines().map(l => [l.by, l.decided, l.auto])
+  }
+  const logRig = ($: Engine, on: On) => {
+    const r = rig($, on, 'claude-opus-5-5', { XDG_STATE_HOME: '/s' })
+    on('session.id', () => ({ value: 'sess-p' }) as never)
+    on('fs.rename', (_$, e) => {
+      r.written[e.to] = r.written[e.from] ?? ''
+      delete r.written[e.from]
+      return { value: undefined } as never
+    })
+    return r
+  }
+
+  test('the phase a typed table skill starts is logged as Auto\'s decision, and so is the phase of the next message', async ($, on) => {
+    const r = logRig($, on)
+    await r.typed('/brainstorming the settings page')
+    await $.skill.prompt({ skill: 'superpowers:brainstorming', text: 'the skill', frontmatter: {}, source: 'plugin' } as never)
+    await r.at('t1', 0)
+    await r.done('t1')
+    await r.typed('and the footer?')
+    await r.at('t2', 0)
+    expect(r.sent).toEqual(['xhigh', 'xhigh'])
+    expect(await loggedIn(r, 2)).toEqual([['phase', 'xhigh', true], ['phase', 'xhigh', true]])
+  })
+
+  test('a typed message that starts its own turn is logged once: a named level as named, thanks as the rule', async ($, on) => {
+    const r = logRig($, on)
+    await r.typed('fix the typo')
+    await r.at('t1', 0)
+    await r.typed('Use max effort. Reply queued.', 't1')
+    await r.done('t1')
+    // It runs as t2: no prompt.submit starts it, so it is decided (and logged) at t2's first request.
+    await r.at('t2', 0)
+    await r.typed('thanks', 't2')
+    await r.done('t2')
+    await r.at('t3', 0)
+    expect(r.sent).toEqual(['low', 'max', 'low'])
+    expect(await loggedIn(r, 3)).toEqual([['haiku', 'low', true], ['named', 'max', false], ['rule', 'low', true]])
   })
 
   test('phases switched off: skills change nothing and the judge decides', { options: { phases: 'off' } } as never, async ($, on) => {

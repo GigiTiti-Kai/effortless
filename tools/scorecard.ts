@@ -1,6 +1,7 @@
 // judge-core's scorecard over the decision logs (EFR-13): Claude Code's chat files in claude-code/ and the window
 // clients' <harness>-events.jsonl, all under $XDG_STATE_HOME/effortless (else ~/.local/state/effortless).
-//   node tools/scorecard.ts [--since YYYY-MM-DD] [folder]
+//   node tools/scorecard.ts [--since YYYY-MM-DD] [--harness claude-code] [folder]
+// The counts are split by harness; the Jev odds (`jev`) are not, so read them for one harness with --harness.
 import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -26,9 +27,10 @@ export function readEvents(folder: string, since = 0): (DecisionEvent | AppliedE
 }
 
 if (import.meta.main) {
-  const { values, positionals } = parseArgs({ options: { since: { type: 'string' } }, allowPositionals: true })
+  const { values, positionals } = parseArgs({ options: { since: { type: 'string' }, harness: { type: 'string' } }, allowPositionals: true })
   const folder = positionals[0] ?? join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'effortless')
   const since = values.since ? Date.parse(`${values.since}T00:00:00Z`) / 1000 : 0
   if (Number.isNaN(since)) throw new Error(`--since wants a date such as 2026-11-15, not ${values.since}`)
-  console.log(JSON.stringify(scorecard(readEvents(folder, since)), null, 2))
+  const events = readEvents(folder, since).filter(e => !values.harness || e.harness === values.harness)
+  console.log(JSON.stringify(scorecard(events), null, 2))
 }
