@@ -4,7 +4,7 @@ effortless に、判定を後から振り返る記録と、max を選ぶ基準�
 
 判定ログは本番の Claude Code 用に実装し、テストと実機の1回の実行で確かめた。PR はボードが開く（自分では merge しない）。max の基準は、一次資料がそろって max を例外として扱っているので、狭い条件で入れる案にした。
 
-1. 判定ログ: branch `work/13-max-deep-research` の commit `4cab939` と、レビュー対応の `b907474`・`d7eec32`・`40fcbeb`・`82139a4`・`d3c501e`・`9a818a5`・`973e816`。`bash tools/test.sh` は Node 21件・plugin 268件がすべて通った（作業前は 19件・259件）。`claude -p --plugin-dir` の実機の実行で、相づちと段階の表のスキル（`/brainstorming`）の判定がファイルに1行ずつ入ることを確かめた
+1. 判定ログ: branch `work/13-max-deep-research` の commit `4cab939` と、レビュー対応の `b907474`・`d7eec32`・`40fcbeb`・`82139a4`・`d3c501e`・`9a818a5`・`973e816`・`77e60a8`。`bash tools/test.sh` は Node 21件・plugin 268件がすべて通った（作業前は 19件・259件）。`claude -p --plugin-dir` の実機の実行で、相づちと段階の表のスキル（`/brainstorming`）の判定がファイルに1行ずつ入ることを確かめた
 2. 調査A（max の使いどころ）: Anthropic は Fable 5.2 の max を「性能の上限を測るときと、時間とトークンを問わない稀な仕事」に、Claude Code では「人の手を離れて解かせたい難問」に当てている。OpenAI・Google も最上位を「最も複雑な仕事」「最も難しい数学・科学・形式検証・長い開発」に限る
 3. Max 基準案: 説明文を書き換える案A だけなら、残っている入力 610 件のうち 2〜4 件（0.3〜0.7%）、メイン会話のリクエストで 1.2〜1.6% が max になる。設計文書は同じフォルダの `max-criteria.md`
 4. 調査B（判定ログの設計）: 記録にはメッセージの文を入れないままにした。トランスクリプトは7日で消える設定（`cleanupPeriodDays: 7`）なので、判定が正しかったかを確かめられるのはその7日の間だけになる
@@ -13,7 +13,7 @@ effortless に、判定を後から振り返る記録と、max を選ぶ基準�
 
 | もの | 場所 |
 | --- | --- |
-| 判定ログの実装・テスト・説明 | commit `4cab939`・`b907474`・`d7eec32`・`40fcbeb`・`82139a4`・`d3c501e`・`9a818a5`・`973e816`（`hooks/register.tsx`、`tests/effortless.test.ts`、`tests/scorecard.node.test.mjs`、`tools/scorecard.ts`、`docs/fork/install.md` の「判定ログ」、`docs/fork/rollback.md`） |
+| 判定ログの実装・テスト・説明 | commit `4cab939`・`b907474`・`d7eec32`・`40fcbeb`・`82139a4`・`d3c501e`・`9a818a5`・`973e816`・`77e60a8`（`hooks/register.tsx`、`tests/effortless.test.ts`、`tests/scorecard.node.test.mjs`、`tools/scorecard.ts`、`docs/fork/install.md` の「判定ログ」、`docs/fork/rollback.md`） |
 | Max 基準案（設計文書） | `max-criteria.md`（このフォルダ） |
 | 影響の見立てに使ったスクリプト | `maxscan.py`（このフォルダ） |
 
@@ -115,8 +115,8 @@ OpenAI と Google の書き方。OpenAI は xhigh を "Only use when your evals 
 
 | 確認 | 結果 |
 | --- | --- |
-| `bash tools/test.sh`（commit `973e816`） | Node 21件・plugin 269件、すべて通過。前に、負荷が高い時（load average 5〜7）に5秒の上限の試験2本が別々の回に1本ずつ落ちたので、`9a818a5` で上限を20秒にした（隣の同じ形の試験と同じ） |
-| 新しい試験10本と Node の試験1本: 1行ずつ書く・文を持たない・`.tmp` を残さない／書けなくても送信は止まらず次に持ち越す／再読み込みの後も書く／Haiku のチャットは書かない／Auto がモデルだけなら書かない／途中で打ったメッセージが始めたターンの判定と記録／90日を過ぎた自分の名前のファイルだけ消す（`backup.jsonl` は残す）／消す処理が終わらなくても行は残る／打った `/brainstorming` と次のメッセージの段階を記録／途中で打ったメッセージのターンの名指しと相づちを1回ずつ記録／`--harness` で Codex の確率を混ぜない／集計は `backup.jsonl` などの写しと `.tmp` を数えない | 通過 |
+| `bash tools/test.sh`（commit `77e60a8`） | Node 21件・plugin 269件、すべて通過。前に、負荷が高い時（load average 5〜7）に5秒の上限の試験2本が別々の回に1本ずつ落ちたので、`9a818a5` で上限を20秒にした（隣の同じ形の試験と同じ） |
+| 新しい試験10本と Node の試験1本: 1行ずつ書く・文を持たない・`.tmp` を残さない／書けなくても送信は止まらず次に持ち越す／再読み込みの後も書く／Haiku のチャットは書かない／Auto がモデルだけなら書かない／途中で打ったメッセージが始めたターンの判定と記録／90日を過ぎた自分の名前のファイルだけ消す（`backup.jsonl` は残す）／消す処理が終わらなくても行は残る／打った `/brainstorming` と次のメッセージの段階を記録／途中で打ったメッセージのターンの名指しと相づちを1回ずつ記録／`--harness` で Codex の確率を混ぜない／集計は `backup.jsonl` などの写し、`.tmp`、`backup/claude-code/` のようなサブフォルダの写しを数えない | 通過 |
 | 試験がコードの誤りを見つけるか（コードの一部を外した写しで試験を回した） | 途中で打ったメッセージの経路で判定ログを呼ばない・チャット ID を後から埋めない・Haiku の除外を外す・モデルだけの Auto の除外を外す・消すファイルの名前の確認をゆるめる・段階を記録しない・段階を二重に記録する・途中のターンの名指しや相づちを記録しない・掃除の名前から時刻を外す・掃除を書き込みの前に戻す・集計の名前の確認を外す → それぞれ1〜2本が落ちた。プロンプトの経路で判定ログを呼ばない写しと、`.tmp` から移す処理を外した写しは、全体では試験ファイルが結果を返さずに失敗した（どちらも落ちる試験が多い写しだった。なぜ結果が返らないかは調べていない）。記録の試験6本だけを抜き出した写しでは、どちらも5本が落ちた |
 | 実機（`claude -p --plugin-dir <worktree>`、本番の plugin はそのプロセスだけ無効、`XDG_STATE_HOME` は一時フォルダ） | 「thanks」で `2026-12-03-195c7a35-…-1796295348909.jsonl` に `{"v":1,"harness":"claude-code","session":"195c7a35-…","decided":"low","by":"rule","auto":true}` が1行入り、`.tmp` は残らなかった。`tools/scorecard.ts` が1件と数えた（直す前の版でも同じ手順で1行入った）。<br>レビューの指摘の後、プロジェクトの `brainstorming` スキルを置いた一時フォルダで `/brainstorming a tiny idea` を送った。`{"decided":"xhigh","by":"phase","auto":true}` が1行入り、送ったリクエストも xhigh だった。同じフォルダに置いた `2026-01-01-backup.jsonl` と `notes.txt` は残り、`2026-01-01-old-1767225600000.jsonl` は消えた。<br>実機で通したのは相づちと段階の経路と、`XDG_STATE_HOME` を指定した場合だけ。判定役が答えた行と、既定の `~/.local/state` に書く場合は、試験の中でしか確かめていない |
 | `claude plugin validate .` | 通過（警告あり）。`effortless.updateCheck` が `types/index.d.ts` に無く、main でも失敗していた。`9a818a5` で足した。警告は、型の検査の既存のエラーと、作者・アイコンが無いこと |
@@ -125,6 +125,7 @@ OpenAI と Google の書き方。OpenAI は xhigh を "Only use when your evals 
 | レビュー2回目（Opus、medium、直した範囲だけ） | 止める指摘は無し。1回目の7件は解消。新しい P3 が3件（モデルだけの Auto の試験が無い、`/clear` が説明に無い、ID が `'?'` のとき掃除されないファイルができる）で、`d7eec32` で直した |
 | ボードのレビュー1回目 | critical 2件・major 3件。①90日の掃除が `2026-01-01-backup.jsonl` のような他人のファイルも消す → このログが付ける13桁の時刻のある名前だけ消すようにした。②段階の表のスキルで決めた水準が記録されない → 判定役を通らない決め方も記録するようにした。③`maxscan.py` が誰も打っていないターンのリクエストを直前の入力に足していた → ターンを `turn_duration` で閉じ、数え直した。④集計で Codex の確率が混ざる → `--harness` を足した。⑤調査レポートが repo に無い → オーナーの判断で `docs/fork/reports/EFR-13/` に置いた |
 | ボードのレビュー2回目 | critical 1件・major 1件。①期限切れのファイルが多いと、掃除を待つ間に短い `claude -p` の実行が終わり、その実行の行が残らない → 行を書いてから掃除するようにした（`973e816`）。実機で、期限切れ120件を置いたフォルダに「thanks」を送ると行が残り、120件も消えた。②集計が `2026-12-02-backup.jsonl` のような写しを二重に数える → このログの名前の形のファイルだけ読むようにした。実機で、行を写した `backup.jsonl` を置いても1件と数えた |
+| ボードのレビュー3回目 | major 1件。集計が `backup/claude-code/` に元の名前のまま取った写しを二重に数える → フォルダを下まで読むのをやめ、直下の `<harness>-events.jsonl` と `claude-code/` 直下のログだけ読むようにした（`77e60a8`）。同じ写しを置いても1件と数えることを、試験と `tools/scorecard.ts` の実行で確かめた |
 
 実機の実行で一時的にできたファイル（`~/.claude/plugins/store/effortless_inline-245137e14b9c.json`、そのチャットの `~/.claude/effortless-applied-*.json` と `effortless-render-*.log`、worktree の `data/effortless-release-check/`）は、どの回も中身がその実行の分だけであることを見てから消した。
 
