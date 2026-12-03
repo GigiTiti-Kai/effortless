@@ -191,6 +191,190 @@ describe('auto', () => {
     expect(applied().length).toBe(2)
   })
 
+  // EFR-13: every decision is kept, one JSON line in a file of this load's own per day, for judge-core's scorecard.
+  const DECISIONS = '/h/.local/state/effortless/claude-code'
+  /** A home with these files in it, the chat on `model`; `broken.write` makes the log's writes throw, `broken.removeHangs`
+   * makes removing a file never end; `stored`: what the store already holds. */
+  const decisionLog = (on: On, files: Record<string, string>, broken: { write: boolean; removeHangs?: boolean } = { write: false }, model = 'claude-opus-5-5', stored?: Record<string, unknown>) => {
+    engine(on, { HOME: '/h' }, model, [], !stored)
+    if (stored) {
+      const store = new Map(Object.entries(stored))
+      on('store.get', (_$, e) => ({ value: store.get(e.key) ?? null }) as never)
+      on('store.set', (_$, e) => {
+        store.set(e.key, e.value)
+        return { value: undefined } as never
+      })
+    }
+    on('session.id', () => ({ value: 'sess-1' }) as never)
+    on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
+    on('fs.write', (_$, e) => {
+      if (broken.write && e.path.startsWith(DECISIONS)) throw new Error('read-only')
+      files[e.path] = e.text
+      return { value: undefined } as never
+    })
+    on('fs.rename', (_$, e) => {
+      files[e.to] = files[e.from] ?? ''
+      delete files[e.from]
+      return { value: undefined } as never
+    })
+    on('fs.list', (_$, e) => ({
+      value: Object.keys(files).filter(p => p.startsWith(`${e.path}/`)).map(p => ({ name: p.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })),
+    }) as never)
+    on('fs.remove', (_$, e) => {
+      if (broken.removeHangs) return new Promise(() => undefined) as never
+      delete files[e.path]
+      return { value: undefined } as never
+    })
+    return recordSteps(on)
+  }
+  /** The lines in today's log files of chat sess-1, once `n` have landed (the prompt does not wait for the write). */
+  const logged = async (files: Record<string, string>, n: number) => {
+    const today = `${DECISIONS}/${new Date().toISOString().slice(0, 10)}-sess-1-`
+    const lines = () =>
+      Object.keys(files)
+        .filter(p => p.startsWith(today) && p.endsWith('.jsonl'))
+        .flatMap(p => (files[p] ?? '').split('\n').filter(Boolean))
+        .map(l => JSON.parse(l))
+    for (let i = 0; i < 20 && lines().length < n; i++) await new Promise(r => setTimeout(r, 10))
+    return lines()
+  }
+  const START = { cwd: '.', surface: 'terminal', isInteractive: true } as never
+
+  test('each decision is written to this load\'s file for the day: levels, odds and time, never the message', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny","sure":0.8}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    const lines = await logged(files, 2)
+    expect(lines).toEqual([
+      expect.objectContaining({ v: 1, harness: 'claude-code', session: 'sess-1', decided: 'low', by: 'haiku', auto: true, at: expect.any(Number) }),
+      expect.objectContaining({ decided: 'low', by: 'rule', auto: true }),
+    ])
+    expect(lines[0].judge).toMatchObject({ haiku: { effort: 'low', sure: 0.8 }, leaned: 'low', bounded: 'low', capped: 'low' })
+    const written = Object.keys(files).filter(p => p.startsWith(DECISIONS))
+    // One file, written whole beside it and moved over it: no copy is left behind.
+    expect(written).toEqual([expect.stringMatching(/\/\d{4}-\d{2}-\d{2}-sess-1-\d+\.jsonl$/)])
+    expect(files[written[0] ?? '']).not.toContain('rename')
+  })
+
+  test('a log write that fails stops nothing, and its line goes out with the next write', async ($, on) => {
+    const files: Record<string, string> = {}
+    const broken = { write: true }
+    const sent = decisionLog(on, files, broken)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect(sent.at(-1)?.effort).toBe('low')
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
+    broken.write = false
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect((await logged(files, 2)).map(l => l.by)).toEqual(['haiku', 'rule'])
+  })
+
+  // /reload-plugins loads the module again with no session start (see afterLoad).
+  test('after a reload with no session start, decisions are still written under the whole chat id', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect(await logged(files, 1)).toEqual([expect.objectContaining({ session: 'sess-1', decided: 'low', by: 'haiku' })])
+  })
+
+  test('a Haiku chat writes no decision: it runs at no effort', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files, { write: false }, 'claude-haiku-5-5')
+    judgeSays(on, '{"model":"haiku","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await new Promise(r => setTimeout(r, 100))
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
+  })
+
+  test('Auto on for the model alone writes no decision: no effort was chosen', async ($, on) => {
+    const files: Record<string, string> = {}
+    decisionLog(on, files, { write: false }, 'claude-opus-5-5', { isAuto: false, isAutoModel: true })
+    const asked = judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    await new Promise(r => setTimeout(r, 100))
+    // The judge was asked (for the model), and nothing was logged.
+    expect(asked.length).toBe(1)
+    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS))).toEqual([])
+  })
+
+  test('a message typed mid-turn that starts its own turn and needs the judge: the judged level goes out and is logged', async ($, on) => {
+    const files: Record<string, string> = {}
+    const sent = decisionLog(on, files)
+    const asked = judgeSays(on, '{"model":"opus","effort":"high","why":"x"}')
+    on('turn.complete', () => ({ text: '' }) as never)
+    const stepIn = async (turnId: string) => {
+      for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', effort: 'medium', messageCount: 1 })) {
+        // drain
+      }
+    }
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'thanks', wait: false, origin: { kind: 'composer' } })
+    await stepIn('t1')
+    await $.prompt.submit({ text: 'also split the parser into two files', wait: false, turnId: 't1', origin: { kind: 'composer' } } as never)
+    await $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
+    // The typed message runs as t2: no prompt.submit starts it, so it is decided at t2's first request.
+    await stepIn('t2')
+    expect(asked.length).toBe(1)
+    expect(sent.map(s => s.effort)).toEqual(['low', 'high'])
+    expect((await logged(files, 2)).map(l => [l.by, l.decided])).toEqual([['rule', 'low'], ['haiku', 'high']])
+  })
+
+  test('files of the log older than 90 days are removed, and nothing else in the folder', async ($, on) => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10)
+    const files: Record<string, string> = {
+      [`${DECISIONS}/${day(120)}-sess-0-1796000000000.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-sess-0-1796000000001.jsonl.tmp`]: '{}\n',
+      [`${DECISIONS}/${day(30)}-sess-0-1796000000000.jsonl`]: '{}\n',
+      // Not names the log gives (no load time): someone else's, kept whatever their date.
+      [`${DECISIONS}/${day(120)}-backup.jsonl`]: '{}\n',
+      [`${DECISIONS}/${day(120)}-notes.txt`]: 'mine',
+      [`${DECISIONS}/old-${day(120)}-sess-0-1796000000000.jsonl`]: '{}\n',
+    }
+    decisionLog(on, files)
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect(await logged(files, 1)).toHaveLength(1)
+    const kept = [
+      `${DECISIONS}/${day(120)}-backup.jsonl`,
+      `${DECISIONS}/${day(120)}-notes.txt`,
+      `${DECISIONS}/${day(30)}-sess-0-1796000000000.jsonl`,
+      `${DECISIONS}/old-${day(120)}-sess-0-1796000000000.jsonl`,
+    ].sort()
+    const left = () => Object.keys(files).filter(p => p.startsWith(DECISIONS) && !p.includes('-sess-1-')).sort()
+    // The sweep runs after the write, so it may still be going.
+    for (let i = 0; i < 20 && left().length > kept.length; i++) await new Promise(r => setTimeout(r, 10))
+    expect(left()).toEqual(kept)
+  })
+
+  test('a sweep still removing old files does not hold back the line: a short run ends with its decision on disk', async ($, on) => {
+    const old = new Date(Date.now() - 120 * 86_400_000).toISOString().slice(0, 10)
+    const files: Record<string, string> = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [`${DECISIONS}/${old}-sess-0-${1796000000000 + i}.jsonl`, '{}\n']),
+    )
+    decisionLog(on, files, { write: false, removeHangs: true })
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect((await logged(files, 1)).map(l => [l.by, l.decided])).toEqual([['haiku', 'low']])
+  })
+
   // EFR-11, measured on 2.1.330: a chat reopened in a new process (`claude --resume` after its process died mid-turn)
   // starts with the app's "Continue from where you left off.", which nobody typed. The new load had no pick, so the
   // whole turn went out at the app's effort (medium) instead of the level the chat was on.
@@ -1065,7 +1249,8 @@ describe('cache countdown', () => {
     return band
   }
 
-  test('Compact appears only once the cache is cold, and a click compacts', async ($, on) => {
+  // A clock run over an hour: 2 to 4 seconds here, more on a busy machine.
+  test('Compact appears only once the cache is cold, and a click compacts', { timeoutMs: 20_000 } as never, async ($, on) => {
     engine(on)
     on('session.usage', () => ({ value: { context: { tokens: 500_000, window: 1_000_000, percent: 50 } } }) as never)
     const mocked = mock.clock(on)
@@ -3062,7 +3247,7 @@ describe('dashboard', () => {
       expect(looksLikeRedo(no)).toBe(false)
   })
 
-  test('a redone cheaper answer: the retry and the next prompts stay on the chat model, and stats count it', { options: { modelAuto: 'on' } } as never, async ($, on) => {
+  test('a redone cheaper answer: the retry and the next prompts stay on the chat model, and stats count it', { timeoutMs: 20_000, options: { modelAuto: 'on' } } as never, async ($, on) => {
     engine(on)
     const mocked = mock.clock(on)
     on('session.usage', () => ({ value: { context: { tokens: 100_000, window: 1_000_000, percent: 10 } } }) as never)
@@ -3946,8 +4131,8 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
   })
 
   /** The engine beneath: judge low, every request recorded with the effort it carried, a Skill call that expands the skill. */
-  function rig($: Engine, on: On, model = 'claude-opus-5-5') {
-    engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
+  function rig($: Engine, on: On, model = 'claude-opus-5-5', env: Record<string, string> = {}) {
+    engine(on, { EFFORTLESS_LOG: '/x/proof.log', ...env }, model)
     mock.clock(on)
     const asked: string[] = []
     on('model.complete', (_$, e) => {
@@ -4156,6 +4341,54 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     await r.at('t2', 0)
     expect(r.sent).toEqual(['xhigh', 'xhigh'])
     expect(await r.debug()).toContain('phase: design (xhigh)')
+  })
+
+  // EFR-13: levels set outside decide() are logged too. The rig's files, with the log's folder under /s.
+  const loggedIn = async (r: ReturnType<typeof rig>, n: number) => {
+    const lines = () =>
+      Object.keys(r.written)
+        .filter(p => p.startsWith('/s/effortless/claude-code/') && p.endsWith('.jsonl'))
+        .flatMap(p => (r.written[p] ?? '').split('\n').filter(Boolean))
+        .map(l => JSON.parse(l) as { by: string; decided: string | null; auto: boolean })
+    for (let i = 0; i < 20 && lines().length < n; i++) await new Promise(res => setTimeout(res, 10))
+    return lines().map(l => [l.by, l.decided, l.auto])
+  }
+  const logRig = ($: Engine, on: On) => {
+    const r = rig($, on, 'claude-opus-5-5', { XDG_STATE_HOME: '/s' })
+    on('session.id', () => ({ value: 'sess-p' }) as never)
+    on('fs.rename', (_$, e) => {
+      r.written[e.to] = r.written[e.from] ?? ''
+      delete r.written[e.from]
+      return { value: undefined } as never
+    })
+    return r
+  }
+
+  test('the phase a typed table skill starts is logged as Auto\'s decision, and so is the phase of the next message', async ($, on) => {
+    const r = logRig($, on)
+    await r.typed('/brainstorming the settings page')
+    await $.skill.prompt({ skill: 'superpowers:brainstorming', text: 'the skill', frontmatter: {}, source: 'plugin' } as never)
+    await r.at('t1', 0)
+    await r.done('t1')
+    await r.typed('and the footer?')
+    await r.at('t2', 0)
+    expect(r.sent).toEqual(['xhigh', 'xhigh'])
+    expect(await loggedIn(r, 2)).toEqual([['phase', 'xhigh', true], ['phase', 'xhigh', true]])
+  })
+
+  test('a typed message that starts its own turn is logged once: a named level as named, thanks as the rule', async ($, on) => {
+    const r = logRig($, on)
+    await r.typed('fix the typo')
+    await r.at('t1', 0)
+    await r.typed('Use max effort. Reply queued.', 't1')
+    await r.done('t1')
+    // It runs as t2: no prompt.submit starts it, so it is decided (and logged) at t2's first request.
+    await r.at('t2', 0)
+    await r.typed('thanks', 't2')
+    await r.done('t2')
+    await r.at('t3', 0)
+    expect(r.sent).toEqual(['low', 'max', 'low'])
+    expect(await loggedIn(r, 3)).toEqual([['haiku', 'low', true], ['named', 'max', false], ['rule', 'low', true]])
   })
 
   test('phases switched off: skills change nothing and the judge decides', { options: { phases: 'off' } } as never, async ($, on) => {

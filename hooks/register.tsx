@@ -8,9 +8,9 @@ import { MARK_SVG } from './brand-mark'
 import { accent, setLight, setTheme, themedEls, type ThemeName, THEMES, tintHex } from './theme'
 import { PILL_H, stepsFromTodos, thinkingSvg, THINK_W, withTaskCreated, withTaskUpdated } from './progress'
 import {
-  askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
+  askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, type DecisionEvent, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
   jevFloor, jevRequest, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
-  parseJevAnswer, parseVerdict, type Ports, ruleEffort, settle, tipped, withAttachments, withCarried,
+  parseJevAnswer, parseVerdict, type Ports, ruleEffort, tipped, withAttachments, withCarried,
 } from './judge-core'
 
 // The judge lives in judge-core.ts; these stay importable from here, as they were.
@@ -381,19 +381,14 @@ let carried: string[] = []
 // A message started the coming turn (prompt.submit), so its first request needs no decision of its own.
 let freshTurn = false
 
-/** The pick a verdict makes, within the person's slider, Min, Max and save mode. */
-async function followVerdict($: EngineInterface, verdict: Pick, inUse: ModelKey) {
-  const { effort, why } = settle(verdict, config.bias, config.floor, config.ceiling, (await read($, saveUntil)) !== null)
-  await choose($, { ...verdict, model: inUse, effort, why })
-}
-
 /** Thanks: low within Min and Max. A go-ahead: the session's own effort, so nothing is rewritten. No judge either way. */
-async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)) {
+async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)): Promise<Effort | undefined> {
   const inUse = await sessionModel($)
   await choose($, effort ? { model: inUse, effort, why: thanks ? 'thanks' : 'a go-ahead: the session effort', by: 'rule' } : null)
   if (routed) routed = null
   await countPrompt($, inUse !== 'haiku' ? effort : undefined, 'rule', 0, 0)
   void proof($, `${thanks ? 'thanks' : 'follow-up'} "${said.slice(0, 50)}": ${effort ?? 'the session effort (not seen yet)'} by rule, no judge`)
+  return effort
 }
 
 /** The session's own effort, when the engine has said it. */
@@ -409,6 +404,8 @@ async function pickPhase($: EngineInterface, why: string, decided?: Effort): Pro
   const effort = decided ?? capped(bounded(phaseNow.effort, config.floor, config.ceiling), (await read($, saveUntil)) !== null)
   await choose($, { model: inUse, effort, why, by: 'phase' })
   if (routed) routed = null
+  // decide() logged the phase it decided; one a skill or a turn nobody typed starts is logged here.
+  if (decided === undefined) await recordPick($, effort, 'phase')
   return effort
 }
 
@@ -445,6 +442,7 @@ async function decideCarried($: EngineInterface) {
   if (named) {
     await choose($, { model: inUse, effort: named, why: 'you asked for it', by: 'named' })
     await countPrompt($, inUse !== 'haiku' ? named : undefined, 'named', 0, 0)
+    if (inUse !== 'haiku') await recordPick($, named, 'named')
     void proof($, `turn started by a message typed mid-turn: named level ${named}, no judge`)
     return
   }
@@ -456,11 +454,32 @@ async function decideCarried($: EngineInterface) {
     return
   }
   // Only go-aheads or thanks were typed: the same rules as for a message that starts a turn.
-  if (!texts.length) return pickByRule($, all.every(isThanks), all.join(' '))
-  const startedAt = Date.now()
-  const { verdict, tokens } = await judge($, texts.join('\n'), { model: inUse, effort: (await read($, pick))?.effort ?? 'medium', why: '', by: 'manual' })
-  await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, Date.now() - startedAt, tokens)
-  if (verdict) await followVerdict($, verdict, inUse)
+  if (!texts.length) {
+    const at = await pickByRule($, all.every(isThanks), all.join(' '))
+    if (inUse !== 'haiku') await recordPick($, at, 'rule')
+    return
+  }
+  // The judge through decide() with its rules off (they ran above): the same askJudges and settle, and a record.
+  const d = await decide(
+    {
+      message: texts.join('\n'),
+      typed: '',
+      context: await recentContext($).catch(() => ''),
+      current: { model: inUse, effort: (await read($, pick))?.effort ?? 'medium' },
+      settings: await judgeSettings($),
+      rules: false,
+      bare: false,
+      harness: 'claude-code',
+      session: await chatId($),
+    },
+    judgePorts($, await judgeKey($)),
+  )
+  // Haiku runs at no effort: nothing was decided for it.
+  if (inUse !== 'haiku') void recordDecision($, d.event)
+  await afterJev($, d.by === 'jev')
+  const verdict = d.verdict
+  await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, d.event.judge?.ms ?? 0, d.event.judge?.tokens ?? 0)
+  if (verdict && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why })
   void proof($, `turn started by a message typed mid-turn: ${verdict ? `judged by ${verdict.by}: ${verdict.effort}` : 'no verdict'}`)
 }
 
@@ -952,6 +971,7 @@ let askJevUrl: EnvAsk
 let askJevKey: EnvAsk
 let askUserProfile: EnvAsk
 let askHome: EnvAsk
+let askState: EnvAsk
 const envLog = ($: EngineInterface) => (askLog = askLog ?? $.env.get('EFFORTLESS_LOG'))
 const envTemp = ($: EngineInterface) => (askTemp = askTemp ?? $.env.get('TEMP'))
 const envTmpdir = ($: EngineInterface) => (askTmpdir = askTmpdir ?? $.env.get('TMPDIR'))
@@ -960,6 +980,7 @@ const envJevUrl = ($: EngineInterface) => (askJevUrl = askJevUrl ?? $.env.get('J
 const envJevKey = ($: EngineInterface) => (askJevKey = askJevKey ?? $.env.get('TYPESAFE_API_KEY'))
 const envUserProfile = ($: EngineInterface) => (askUserProfile = askUserProfile ?? $.env.get('USERPROFILE'))
 const envHome = ($: EngineInterface) => (askHome = askHome ?? $.env.get('HOME'))
+const envState = ($: EngineInterface) => (askState = askState ?? $.env.get('XDG_STATE_HOME'))
 
 async function proofPath($: EngineInterface): Promise<string | undefined> {
   const named = await envLog($)
@@ -973,6 +994,69 @@ async function proof($: EngineInterface, line: string) {
   if (!path) return
   proofLines.push(`${new Date().toISOString()} ${line}`)
   await $.fs.write(path, proofLines.slice(-200).join('\n') + '\n').catch(() => undefined)
+}
+
+// The decision log (EFR-13): each DecisionEvent decide() makes, one JSON line, for judge-core's scorecard. It holds
+// levels, odds, time and tokens, never the message: the transcript has that, under the same session id.
+const DECISIONS_KEPT_DAYS = 90
+let decisionsFile = ''
+let decisionLines: string[] = []
+let decisionsSwept = false
+let decisionsQueue: Promise<unknown> = Promise.resolve()
+
+/**
+ * Adds one decision to this load's file for the day: <XDG_STATE_HOME, else ~/.local/state>/effortless/claude-code/
+ * <YYYY-MM-DD>-<session id>-<load time>.jsonl (UTC), beside the window clients' <harness>-events.jsonl. $.fs has no
+ * append and a read or write over 4 MiB rejects, so each load rewrites a file of its own whole: no other chat, process
+ * (a second `claude --resume` of the chat) or reload writes it, and nothing on disk is read back or written over.
+ * Writes run one at a time and the prompt never waits for one. A write that fails keeps its line for the next write to
+ * the same file.
+ */
+function recordDecision($: EngineInterface, event: DecisionEvent): Promise<unknown> {
+  decisionsQueue = decisionsQueue.then(() => writeDecision($, event)).catch(() => undefined)
+  return decisionsQueue
+}
+
+/** A level set without decide() (a phase a skill or a turn nobody typed starts, a turn a typed message started, a level
+ * named with a typed skill), logged the way decide() logs a phase, a rule or a named level. */
+async function recordPick($: EngineInterface, decided: Effort | undefined, by: 'phase' | 'rule' | 'named') {
+  const at = Math.floor(Date.now() / 1000)
+  void recordDecision($, { v: 1, harness: 'claude-code', session: await chatId($), at, decided: decided ?? null, by, auto: by !== 'named' })
+}
+
+async function writeDecision($: EngineInterface, event: DecisionEvent) {
+  const state = (await envState($)) || ((home => home && `${home}/.local/state`)(await homeDir($)))
+  // The id names the file: anything but a plain id is not written.
+  if (!state || !/^[\w-]+$/.test(event.session)) return
+  const dir = `${state}/effortless/claude-code`
+  const file = `${dir}/${new Date(event.at * 1000).toISOString().slice(0, 10)}-${event.session}-${loadedAt}.jsonl`
+  if (file !== decisionsFile) {
+    decisionsFile = file
+    decisionLines = []
+  }
+  // shortcut: a load past about 8,000 decisions in one day passes the 4 MiB write limit and stops writing; start a
+  // second file then if a chat ever gets there.
+  decisionLines.push(JSON.stringify(event))
+  // Written whole beside the file, then moved over it in one step: a crash mid-write leaves the last whole copy.
+  await $.fs.write(`${file}.tmp`, decisionLines.join('\n') + '\n')
+  await $.fs.rename(`${file}.tmp`, file)
+  // Old files go after the line is on disk, and no write waits for them: a short run (claude -p) can end mid-sweep.
+  if (!decisionsSwept) {
+    decisionsSwept = true
+    void sweepDecisions($, dir, event.at).catch(() => undefined)
+  }
+}
+
+/**
+ * Removes this log's own files older than DECISIONS_KEPT_DAYS, once per load: only names writeDecision gives, the load
+ * time in 13 digits included, so a file someone else put in the folder (a backup, notes) is left alone.
+ */
+async function sweepDecisions($: EngineInterface, dir: string, now: number) {
+  const cutoff = new Date((now - DECISIONS_KEPT_DAYS * 86_400) * 1000).toISOString().slice(0, 10)
+  for (const f of await $.fs.list(dir)) {
+    const day = f.name.match(/^(\d{4}-\d{2}-\d{2})-[\w-]+-\d{13}\.jsonl(?:\.tmp)?$/)?.[1]
+    if (f.kind === 'file' && day && day < cutoff) await $.fs.remove(`${dir}/${f.name}`).catch(() => undefined)
+  }
 }
 
 // The effort the engine itself last asked for on the main loop (the app's setting; this mod only
@@ -2257,6 +2341,9 @@ async function writeRenderLog($: EngineInterface) {
 }
 let lastRenderAt = 0
 let loadedSession = '-'
+// The whole id, asked for at each decision (as writeApplied does): /reload-plugins loads the module again with no
+// session start, and /clear moves to a new id. Decisions are recorded under it, beside the chat's transcript.
+const chatId = async ($: EngineInterface) => String(await $.session.id().catch(() => ''))
 // When this module loaded, for the render log's "first draw" line.
 let loadedAt = Date.now()
 let firstDrawLogged = false
@@ -4063,6 +4150,8 @@ Saved to ${out}.md and .json` }
     if (skill && e.turnId === undefined && wantsEffort && phaseOf(config.phases, skill.name)) {
       const named = namedEffort(e.text)
       if (named) await choose($, { model: await sessionModel($), effort: named, why: 'you asked for it', by: 'named' })
+      // Logged here only when named: else the phase is logged when the skill's text loads (pickPhase).
+      if (named && keyOf(modelId) !== 'haiku') await recordPick($, named, 'named')
       void proof($, `typed /${skill.name}: ${named ? `named level ${named}` : 'the phase table decides'}, no judge`)
       return next(e)
     }
@@ -4115,10 +4204,12 @@ Saved to ${out}.md and .json` }
           bare,
           manual: before?.by === 'manual',
           harness: 'claude-code',
-          session: loadedSession,
+          session: await chatId($),
         },
         judgePorts($, await judgeKey($), glow),
       )
+      // Only a level Auto applies is a decision: not with Auto on for the model alone, nor on Haiku.
+      if (wantsEffort && inUse !== 'haiku') void recordDecision($, d.event)
       if (d.by === 'phase') {
         const at = await pickPhase($, d.why, d.effort)
         await countPrompt($, inUse !== 'haiku' ? at : undefined, 'phase', 0, 0)

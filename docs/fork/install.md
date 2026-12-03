@@ -137,6 +137,7 @@ claude plugin install effortless@effortless-fork
 | 判定役の判断（任意、3章） | `/home/hadas/.claude/effortless-proof.log` | 1行1件。`judged by haiku in 985 ms: …`、`request 0 (…): effort low -> high sent`、`response 1 at high: …` |
 | 帯の描画の記録 | `/home/hadas/.claude/effortless-render-<チャットID先頭8文字>.log` | チャットごとに1ファイル。effort の集計には使わない |
 | いま送っている effort（ステータスライン用） | `/home/hadas/.claude/effortless-applied-<チャットID>.json` | チャットごとに1ファイル。形は下の「ステータスライン用の state」 |
+| 判定ログ（Auto が水準を決めるたびに1行） | `/home/hadas/.local/state/effortless/claude-code/<日付>-<チャットID>-<読み込んだ時刻>.jsonl` | チャットの読み込みごと・日ごとに1ファイル。形は下の「判定ログ」 |
 
 ### ステータスライン用の state
 
@@ -155,6 +156,53 @@ claude plugin install effortless@effortless-fork
 | `at` | 書いた時刻（unix 秒）。値が変わったときだけ進む |
 
 ターンの途中で区切りの無いリクエストは、そのターンの水準を引き継ぐので、`by` も引き継ぐ。ステータスライン側は、`session_id` が一致したときだけこの値を使い、ファイルが無い・読めない・JSON が壊れているときは入力 JSON の `effort.level` に戻す。
+
+### 判定ログ
+
+Auto がメッセージの水準を決めるたびに、その判定を1行の JSON で書き足す（EFR-13）。中身は `hooks/judge-core.ts` の `DecisionEvent` そのもので、水準・確率・かかった時間・トークン数だけを持つ。メッセージ・会話の文・キーは書かない。
+
+置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットの読み込みごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>-<読み込んだ時刻のミリ秒>.jsonl`。設定の保存・更新・`/reload-plugins` で plugin が読み込み直されると、同じチャットでも次のファイルに移る。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。
+
+```json
+{"v":1,"harness":"claude-code","session":"7f3c…","at":1796300000,"decided":"high","by":"jev","auto":true,"judge":{"ms":240,"tokens":530,"jev":{"choice":"high","sure":0.82,"continues_work":0.1,"needs_lookup":0.9,"p":{"low":0,"medium":0.12,"high":0.82,"xhigh":0.06,"max":0}},"leaned":"high","bounded":"high","capped":"high"}}
+```
+
+| フィールド | 中身 |
+| --- | --- |
+| `session` | チャットの ID。トランスクリプトのファイル名（`<チャットID>.jsonl`）と同じ値 |
+| `at` | 判定した時刻（unix 秒） |
+| `decided` | 決めた水準（`low`〜`max`）。判定役が答えず何も変えなかったときは `null` |
+| `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
+| `auto` | `named` と `none` 以外は `true` |
+| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
+
+書き方の決まりは次のとおり。
+
+- プロンプトは書き込みを待たない。書けなかった行は捨てず、同じファイルへの次の書き込みで一緒に書く。日付が変わる・`/clear` でチャット ID が変わる・plugin が読み込み直される・プロセスが終わると、まだ書けていない行は消える
+- Claude Code の `$.fs` には追記が無いので、毎回ファイル全体を書き直す。1つのファイルを書くのは1回の読み込みだけなので、並んで動くチャットや、同じチャットを開いた2つ目のプロセス（`claude --resume`）と行が消し合わない。ディスクにある行を読み戻すことも無い
+- 書き直しは、隣の `.jsonl.tmp` に書いてから元の名前へ一度に移す。書いている途中でプロセスが落ちても、前に書き終えた分は残る
+- 読み込みのたびに1回、90日より古い日付のファイルを消す。消すのは、このログが付ける `<YYYY-MM-DD>-<ID>-<13桁の時刻>.jsonl` と、その `.tmp` の形の名前だけ。`2026-01-01-backup.jsonl` のように時刻の無い名前や、ほかのファイルには触らない。掃除は、その読み込みで最初の行を書いた後に始め、書き込みはそれを待たない（短い `claude -p` の実行が掃除の途中で終わっても、その実行の行は残る）
+
+メッセージの判定のほかに、判定役を通らずに水準が決まった次の場合も、同じ形（`judge` の無い行）で書く。
+
+- スキルの読み込みで段階が始まったとき（`/brainstorming` のように打ったときも、Skill ツールで読まれたときも）。`by` は `phase`
+- 段階の途中で、誰も打っていないターン（subagent の知らせなど）が始まったとき。`by` は `phase`
+- 途中で打ったメッセージが自分のターンを始めたとき。名指しなら `named`、相づち・お礼なら `rule`、段階なら `phase`
+- 段階の表にあるスキルと一緒に水準を名指しして打ったとき。`by` は `named`
+
+このため、集計の `decisions` は打った入力の数と一致しない。段階の表のスキルが読まれるたびと、段階中に誰も打っていないターンが始まるたびに1行増える。
+
+記録しないものもある。実際に送った effort は記録しない。正本はトランスクリプトの `api-request` 行のまま。Haiku のチャット（effort が無い）と、Auto をモデルにだけ使っているとき（effort を変えない）も書かない。subagent の仕事の判定も書かない。ターンの途中で打った名指しは、打った時点では書かない。そのメッセージが自分のターンを始めたときは、そのターンの行（`named`）として書く。次に打ったメッセージに持ち越されたときは、そのメッセージの判定の行が1行書かれる。
+
+集計は judge-core の `scorecard` で行う。インストールしたコピーの `tools/scorecard.ts` を Node で回すと、ログが書かれる場所のファイルだけをまとめて数える。読むのは、置き場所のフォルダ直下の `<harness>-events.jsonl`（窓口クライアントの分）と、その `claude-code/` 直下の `<YYYY-MM-DD>-<ID>-<13桁の時刻>.jsonl` だけ。`2026-12-02-backup.jsonl` のような別の名前の写し、`.tmp`、`backup/claude-code/` のようなサブフォルダに取った写しは読まないので、二重には数えない。件数（`counts`）は窓口ごとに分かれるが、Jev の確率の分布（`jev`）は分かれない。Claude Code の分だけを見るときは `--harness claude-code` を付ける。
+
+```bash
+node /home/hadas/.claude/plugins/cache/effortless-fork/effortless/1.72.0/tools/scorecard.ts --since 2026-12-01 --harness claude-code
+```
+
+出力は JSON で、水準ごと・決めた主体ごとの件数（`counts`）、Auto が決めた割合（`auto`）、Jev が答えず Haiku に回った割合（`fellBack`）、Jev が各水準に付けた確率の分布（`jev`、0.1 刻み）が出る。`--since` を省くと、残っている分を全部数える。
+
+判定が正しかったかを確かめるには、`session` と `at` でトランスクリプトの同じ時刻のメッセージを探す。トランスクリプトは `settings.json` の `cleanupPeriodDays`（いまは7日）を過ぎると Claude Code が消すので、突き合わせられるのはその日数のうちだけになる。判定ログ自体は90日残る。
 
 トランスクリプトは effortless を入れる前の分も残っているので、入れる前の1週間と比べられる。
 
