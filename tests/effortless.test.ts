@@ -1231,7 +1231,8 @@ describe('cache countdown', () => {
     return band
   }
 
-  test('Compact appears only once the cache is cold, and a click compacts', async ($, on) => {
+  // A clock run over an hour: 2 to 4 seconds here, more on a busy machine.
+  test('Compact appears only once the cache is cold, and a click compacts', { timeoutMs: 20_000 } as never, async ($, on) => {
     engine(on)
     on('session.usage', () => ({ value: { context: { tokens: 500_000, window: 1_000_000, percent: 50 } } }) as never)
     const mocked = mock.clock(on)
@@ -3228,7 +3229,7 @@ describe('dashboard', () => {
       expect(looksLikeRedo(no)).toBe(false)
   })
 
-  test('a redone cheaper answer: the retry and the next prompts stay on the chat model, and stats count it', { options: { modelAuto: 'on' } } as never, async ($, on) => {
+  test('a redone cheaper answer: the retry and the next prompts stay on the chat model, and stats count it', { timeoutMs: 20_000, options: { modelAuto: 'on' } } as never, async ($, on) => {
     engine(on)
     const mocked = mock.clock(on)
     on('session.usage', () => ({ value: { context: { tokens: 100_000, window: 1_000_000, percent: 10 } } }) as never)
