@@ -1029,10 +1029,6 @@ async function writeDecision($: EngineInterface, event: DecisionEvent) {
   // The id names the file: anything but a plain id is not written.
   if (!state || !/^[\w-]+$/.test(event.session)) return
   const dir = `${state}/effortless/claude-code`
-  if (!decisionsSwept) {
-    decisionsSwept = true
-    await sweepDecisions($, dir, event.at).catch(() => undefined)
-  }
   const file = `${dir}/${new Date(event.at * 1000).toISOString().slice(0, 10)}-${event.session}-${loadedAt}.jsonl`
   if (file !== decisionsFile) {
     decisionsFile = file
@@ -1044,6 +1040,11 @@ async function writeDecision($: EngineInterface, event: DecisionEvent) {
   // Written whole beside the file, then moved over it in one step: a crash mid-write leaves the last whole copy.
   await $.fs.write(`${file}.tmp`, decisionLines.join('\n') + '\n')
   await $.fs.rename(`${file}.tmp`, file)
+  // Old files go after the line is on disk, and no write waits for them: a short run (claude -p) can end mid-sweep.
+  if (!decisionsSwept) {
+    decisionsSwept = true
+    void sweepDecisions($, dir, event.at).catch(() => undefined)
+  }
 }
 
 /**

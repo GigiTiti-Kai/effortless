@@ -4,14 +4,18 @@
 // The counts are split by harness; the Jev odds (`jev`) are not, so read them for one harness with --harness.
 import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { type AppliedEvent, type DecisionEvent, scorecard } from '../hooks/judge-core.ts'
 
-/** Every record in the folder's .jsonl files at or after `since` (unix seconds). A line that is no record is skipped. */
+/** The logs' own file names: Claude Code's <YYYY-MM-DD>-<chat id>-<13-digit load time>.jsonl and the window clients'
+ * <harness>-events.jsonl. A copy kept beside them under another name (a backup) is not read: it would count twice. */
+const OWN = /^(?:\d{4}-\d{2}-\d{2}-[\w-]+-\d{13}|[\w-]+-events)\.jsonl$/
+
+/** Every record in the folder's log files at or after `since` (unix seconds). A line that is no record is skipped. */
 export function readEvents(folder: string, since = 0): (DecisionEvent | AppliedEvent)[] {
-  const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.jsonl'))
+  const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(f => OWN.test(basename(f)))
   return files.flatMap(f =>
     readFileSync(join(folder, f), 'utf8')
       .split('\n')

@@ -11,15 +11,19 @@ import { test } from 'node:test'
 import { scorecard } from '../hooks/judge-core.ts'
 import { readEvents } from '../tools/scorecard.ts'
 
-test('the scorecard reads every harness\'s records, from a date on, and skips lines that are no record', () => {
+test('the scorecard reads every harness\'s log files, from a date on, and skips lines that are no record and copies under other names', () => {
   const dir = mkdtempSync(join(tmpdir(), 'effortless-scorecard-'))
   try {
     const at = 1_795_000_000
     const decision = (harness, decided, by, when = at) => JSON.stringify({ v: 1, harness, session: 's', at: when, decided, by, auto: by !== 'named' })
     mkdirSync(join(dir, 'claude-code'))
     // A line cut short by a crash mid-write, and a line from some other tool, are skipped.
-    writeFileSync(join(dir, 'claude-code', '2026-11-18-s.jsonl'), [decision('claude-code', 'high', 'jev'), decision('claude-code', 'low', 'rule'), '{"v":1,"harn', '{"other":1}'].join('\n') + '\n')
-    writeFileSync(join(dir, 'claude-code', '2026-11-01-s.jsonl'), decision('claude-code', 'xhigh', 'jev', at - 30 * 86_400) + '\n')
+    const day = [decision('claude-code', 'high', 'jev'), decision('claude-code', 'low', 'rule'), '{"v":1,"harn', '{"other":1}'].join('\n') + '\n'
+    writeFileSync(join(dir, 'claude-code', '2026-11-18-s-1795000000000.jsonl'), day)
+    // A backup kept beside the logs, and the .tmp of a write cut short: neither is a log file, so neither counts.
+    writeFileSync(join(dir, 'claude-code', '2026-11-18-backup.jsonl'), day)
+    writeFileSync(join(dir, 'claude-code', '2026-11-18-s-1795000000001.jsonl.tmp'), day)
+    writeFileSync(join(dir, 'claude-code', '2026-11-01-s-1792000000000.jsonl'), decision('claude-code', 'xhigh', 'jev', at - 30 * 86_400) + '\n')
     writeFileSync(join(dir, 'codex-events.jsonl'), [decision('codex', 'max', 'named'), JSON.stringify({ v: 1, harness: 'codex', session: 's', at, applied: 'max', by: 'named' })].join('\n') + '\n')
     writeFileSync(join(dir, 'notes.txt'), decision('claude-code', 'low', 'jev'))
 

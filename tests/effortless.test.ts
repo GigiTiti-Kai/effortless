@@ -193,9 +193,9 @@ describe('auto', () => {
 
   // EFR-13: every decision is kept, one JSON line in a file of this load's own per day, for judge-core's scorecard.
   const DECISIONS = '/h/.local/state/effortless/claude-code'
-  /** A home with these files in it, the chat on `model`; `broken.write` makes the log's writes throw; `stored`: what
-   * the store already holds. */
-  const decisionLog = (on: On, files: Record<string, string>, broken = { write: false }, model = 'claude-opus-5-5', stored?: Record<string, unknown>) => {
+  /** A home with these files in it, the chat on `model`; `broken.write` makes the log's writes throw, `broken.removeHangs`
+   * makes removing a file never end; `stored`: what the store already holds. */
+  const decisionLog = (on: On, files: Record<string, string>, broken: { write: boolean; removeHangs?: boolean } = { write: false }, model = 'claude-opus-5-5', stored?: Record<string, unknown>) => {
     engine(on, { HOME: '/h' }, model, [], !stored)
     if (stored) {
       const store = new Map(Object.entries(stored))
@@ -221,6 +221,7 @@ describe('auto', () => {
       value: Object.keys(files).filter(p => p.startsWith(`${e.path}/`)).map(p => ({ name: p.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })),
     }) as never)
     on('fs.remove', (_$, e) => {
+      if (broken.removeHangs) return new Promise(() => undefined) as never
       delete files[e.path]
       return { value: undefined } as never
     })
@@ -349,12 +350,29 @@ describe('auto', () => {
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await step($)
     expect(await logged(files, 1)).toHaveLength(1)
-    expect(Object.keys(files).filter(p => p.startsWith(DECISIONS) && !p.includes('-sess-1-')).sort()).toEqual([
+    const kept = [
       `${DECISIONS}/${day(120)}-backup.jsonl`,
       `${DECISIONS}/${day(120)}-notes.txt`,
       `${DECISIONS}/${day(30)}-sess-0-1796000000000.jsonl`,
       `${DECISIONS}/old-${day(120)}-sess-0-1796000000000.jsonl`,
-    ].sort())
+    ].sort()
+    const left = () => Object.keys(files).filter(p => p.startsWith(DECISIONS) && !p.includes('-sess-1-')).sort()
+    // The sweep runs after the write, so it may still be going.
+    for (let i = 0; i < 20 && left().length > kept.length; i++) await new Promise(r => setTimeout(r, 10))
+    expect(left()).toEqual(kept)
+  })
+
+  test('a sweep still removing old files does not hold back the line: a short run ends with its decision on disk', async ($, on) => {
+    const old = new Date(Date.now() - 120 * 86_400_000).toISOString().slice(0, 10)
+    const files: Record<string, string> = Object.fromEntries(
+      Array.from({ length: 30 }, (_, i) => [`${DECISIONS}/${old}-sess-0-${1796000000000 + i}.jsonl`, '{}\n']),
+    )
+    decisionLog(on, files, { write: false, removeHangs: true })
+    judgeSays(on, '{"model":"opus","effort":"low","why":"tiny"}')
+    await $.session.start(START)
+    await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
+    await step($)
+    expect((await logged(files, 1)).map(l => [l.by, l.decided])).toEqual([['haiku', 'low']])
   })
 
   // EFR-11, measured on 2.1.330: a chat reopened in a new process (`claude --resume` after its process died mid-turn)
