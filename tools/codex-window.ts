@@ -83,7 +83,7 @@ listeners.push(m => {
   const s = m.params.threadSettings as { model: string; effort: string | null }
   const effort = s.effort ?? defaultFor(list, s.model)
   if (effort === t.effort && s.model === t.model) return
-  t = { ...t, model: s.model, effort, by: 'manual' }
+  t = { ...sent(t, {}, 'manual'), model: s.model, effort }
   elsewhere++
   auto = false
   // The latest pick wins: one typed here and not sent yet, or the base an Auto off would put back, is dropped.

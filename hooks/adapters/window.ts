@@ -23,6 +23,10 @@ export type WindowThread = {
   levels: Record<string, readonly string[]>
   /** The last user message and the assistant's last reply, for the judge's context (the same as Claude Code's). */
   messages: { role: 'user' | 'assistant'; text: string }[]
+  /** The level in use is one the person picked by hand that came back over a --resume or a refused set (EFR-15). Before
+   * EFR-15 it came back as the app's and was kept as it is; it still is: Min stays out of it, and a go-ahead keeps it
+   * rather than judging it as after a pick made in this run. Gone once anyone chooses a level (sent). */
+  held?: boolean
 }
 
 /** The core may judge only a thread on one of its five levels, on a model whose levels were checked. Ultra is kept. */
@@ -46,8 +50,8 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     settings: { ...settings, withModel: false },
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,
-    manual: t.by === 'manual',
-    named: t.by === 'named',
+    manual: t.by === 'manual' && !t.held,
+    own: t.by === 'named' || !!t.held,
     harness: t.harness,
     session: t.id,
     ...(turn !== undefined ? { turn } : {}),
@@ -116,8 +120,11 @@ function dropMax(t: WindowThread, floor: Effort): { effort?: Effort } {
  */
 export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel | null): WindowThread {
   if (ran === t.effort) return t
-  const kept = ran === before.effort && (before.by === 'jev' || before.by === 'haiku' || before.by === 'named')
-  return { ...t, effort: ran, by: kept ? before.by : 'app' }
+  const back = ran === before.effort
+  const kept = back && (before.by === 'jev' || before.by === 'haiku' || before.by === 'named')
+  // One the person picked by hand is held, as it was kept before EFR-15 (see held).
+  const held = back && before.by === 'manual'
+  return { ...sent(t, {}, kept || held ? before.by : 'app'), effort: ran, ...(held ? { held } : {}) }
 }
 
 /**
@@ -153,7 +160,10 @@ export function command(typed: string): { kind: 'effort'; level: string } | { ki
  * same (a judged level that matches the thread's is the judge's pick from now on); none when nobody chose.
  */
 export function sent(t: WindowThread, carried: { effort?: string }, by?: AppliedEvent['by']): WindowThread {
-  return { ...t, ...(carried.effort ? { effort: carried.effort } : {}), ...(by ? { by } : {}) }
+  const { held, ...rest } = t
+  // A level sent, or anyone choosing one, ends a held level.
+  const keeps = held && !carried.effort && !by ? { held } : {}
+  return { ...rest, ...(carried.effort ? { effort: carried.effort } : {}), ...(by ? { by } : {}), ...keeps }
 }
 
 /** Who a decision says chose the level, as the applied record names it; none when it chose nothing. */

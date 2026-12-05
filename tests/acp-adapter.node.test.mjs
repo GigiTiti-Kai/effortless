@@ -91,4 +91,6 @@ test("the agent's own report of a new level or model is the person's pick; the s
   assert.equal(synced(t, grok).by, 'app')
   const lowered = synced(t, [grok[0], { ...grok[1], currentValue: 'low' }])
   assert.deepEqual([lowered.effort, lowered.by], ['low', 'manual'])
+  // A new pick of the person's in the agent is made in this run: not held over from a refused set (EFR-15).
+  assert.equal(synced({ ...t, by: 'manual', held: true }, [grok[0], { ...grok[1], currentValue: 'medium' }]).held, undefined)
 })

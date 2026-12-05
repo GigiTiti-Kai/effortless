@@ -123,9 +123,9 @@ test('a go-ahead after a judged max keeps xhigh, not max (EFR-13 案C); after a 
   assert.equal((await decide(inputFor(judged, 'go', { ...settings, floor: 'max' }, true), jev('low'))).effort, 'max')
   const named = ctx(sent(opened, { effort: 'max' }, 'named'))
   const still = await decide(inputFor(named, 'go', settings, true), jev('low'))
-  // Kept as the person's named level (EFR-15): it stays named, outside Min and Max.
-  assert.deepEqual([still.by, still.effort], ['named', 'max'])
-  assert.deepEqual(turnPlan(named, still), { carry: {}, by: 'named' })
+  // The person's named level (EFR-15): the go-ahead changes nothing, so it stays named, outside Min and Max.
+  assert.deepEqual([still.by, still.effort], ['rule', undefined])
+  assert.deepEqual(turnPlan(named, still), { carry: {} })
 })
 
 test("no judge answers after a judged max: xhigh goes, by rule (EFR-13 案C); after a named max or with a Min of max nothing is sent", async () => {
@@ -158,7 +158,8 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   assert.equal(resumedFrom(resumed, '').by, 'app')
   assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false, turn: 't1' })).by, 'named')
   assert.deepEqual(turnPlan(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false, turn: 't1' })), none, settings.floor), { carry: {} })
-  assert.equal(resumedFrom(resumed, [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'manual', turn: 't2' })].join('\n')).by, 'app')
+  // A level picked by hand later comes back as the person's, held (EFR-15): kept as it is, as before.
+  assert.deepEqual(['by', 'held'].map(k => resumedFrom(resumed, [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'manual', turn: 't2' })].join('\n'))[k]), ['manual', true])
   assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }).replace('"th"', '"other"')).by, 'app')
   assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' })).by, 'app')
   // A judge's max for a turn Codex refused never applied: the thread's max is not the judge's.
@@ -247,15 +248,27 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   assert.equal(resumedFrom(atLow, oldGo).by, 'named')
   const unanswered = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ decided: 'high', by: 'jev', auto: true, turn: 't2' }), line({ applied: 'low', by: 'app', reverted: true, turn: 't2' })].join('\n')
   assert.equal(resumedFrom(atLow, unanswered).by, 'named')
+  // A level picked by hand (/effort, another client) comes back held over --resume: Min stays out of it and a go-ahead
+  // keeps it without asking a judge, as before EFR-15 when it came back as the app's.
+  const handLog = [line({ applied: 'low', by: 'manual', turn: 't1' })].join('\n')
+  const held = resumedFrom(atLow, handLog)
+  assert.deepEqual([held.by, held.held], ['manual', true])
+  assert.deepEqual(turnPlan(held, none, min.floor), { carry: {} })
+  const heldGo = await decide(inputFor(ctx(held), 'go', min, true), jev('high'))
+  assert.deepEqual([heldGo.by, heldGo.effort, turnPlan(held, heldGo, min.floor)], ['rule', undefined, { carry: {} }])
+  // Held until anyone chooses a level; a pick made in this run is judged on a go-ahead, as before.
+  assert.equal(sent(held, {}, undefined).held, true)
+  assert.equal(sent(held, { effort: 'max' }, 'jev').held, undefined)
+  assert.equal((await decide(inputFor(ctx(sent(opened, { effort: 'low' }, 'manual')), 'go', min, true), jev('high'))).by, 'jev')
   // A judge's choice of the same level is the judge's, as on the thread (sent).
   assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
   for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
     const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)
-    assert.deepEqual([kept.by, kept.effort, turnPlan(t, kept, min.floor)], ['named', 'low', { carry: {}, by: 'named' }])
+    assert.deepEqual([kept.by, kept.effort, turnPlan(t, kept, min.floor)], ['rule', undefined, { carry: {} }])
   }
   const namedMax = await decide(inputFor(ctx(sent(opened, { effort: 'max' }, 'named')), 'go', { ...settings, ceiling: 'high' }, true), down)
-  assert.deepEqual([namedMax.by, namedMax.effort], ['named', 'max'])
+  assert.deepEqual([namedMax.by, namedMax.effort, turnPlan(sent(opened, { effort: 'max' }, 'named'), namedMax, 'low')], ['rule', undefined, { carry: {} }])
   // A named level the harness ran again after refusing the next set (ranAt) stays named: still outside the Min.
   const namedLow = sent(opened, { effort: 'low' }, 'named')
   const refused = ranAt(sent(namedLow, { effort: 'high' }, 'jev'), namedLow, 'low')
@@ -275,8 +288,10 @@ test("ranAt: a level the harness ran other than the one sent is the app's, unles
   assert.deepEqual([ranAt(toXhigh, judgedMax, 'max').effort, ranAt(toXhigh, judgedMax, 'max').by], ['max', 'jev'])
   assert.equal(ranAt(toXhigh, judgedMax, 'xhigh'), toXhigh)
   assert.equal(ranAt(toXhigh, judgedMax, 'high').by, 'app')
+  // One picked by hand that the harness ran again is held (EFR-15): kept as it is, as before, when it was the app's.
   const manualMax = sent(opened, { effort: 'max' }, 'manual')
-  assert.equal(ranAt(sent(manualMax, { effort: 'low' }, 'jev'), manualMax, 'max').by, 'app')
+  const backToManual = ranAt(sent(manualMax, { effort: 'low' }, 'jev'), manualMax, 'max')
+  assert.deepEqual([backToManual.effort, backToManual.by, backToManual.held], ['max', 'manual', true])
 })
 
 test('Jev down: Haiku stands in; both down: the level is kept and the input still goes', async () => {

@@ -482,9 +482,10 @@ export type DecisionInput = {
   bare: boolean
   /** The level in use was set by hand: a go-ahead is judged rather than kept. */
   manual?: boolean
-  /** The level in use (sessionEffort) was named by the person: a go-ahead keeps it as it is, past Min, Max and save
-   * mode, as a named level runs (EFR-15). Claude Code's session effort is the app's own, never a named one. */
-  named?: boolean
+  /** The level in use (sessionEffort) is the person's own (a window client's thread: one they named, or one they picked
+   * by hand that came back over a --resume or a refused set): a go-ahead changes nothing, so it stays as it is, past
+   * Min, Max and save mode, and stays theirs (EFR-15). Claude Code's session effort is the app's own, never theirs. */
+  own?: boolean
   harness: Harness
   session: string
   turn?: string
@@ -570,7 +571,7 @@ export async function decide(input: DecisionInput, ports: Ports): Promise<Decisi
   if (input.rules && input.phase && !named) return made(capped(bounded(input.phase.effort, s.floor, s.ceiling), s.saving), 'phase', `${input.phase.name} phase`)
   if (input.rules && input.bare && isThanks(input.typed)) return made(ruleEffort(true, input.sessionEffort, s.floor, s.ceiling), 'rule', 'thanks')
   if (input.rules && input.bare && !input.manual && isFollowUp(input.typed) && keepsEffort(input.typed, input.context)) {
-    if (input.named && input.sessionEffort) return made(input.sessionEffort, 'named', 'a go-ahead: the level you named')
+    if (input.own) return made(undefined, 'rule', 'a go-ahead: the level you set')
     return made(ruleEffort(false, input.sessionEffort, s.floor, s.ceiling, s.saving), 'rule', 'a go-ahead: the session effort')
   }
   if (named) return made(named, 'named', 'you asked for it')
