@@ -152,9 +152,11 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   assert.deepEqual(turnPlan(t, none, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
   const go = await decide(inputFor(remember(t, 'assistant', 'Fixed. Next I will run the tests.'), 'go', settings, true), down)
   assert.deepEqual([go.by, turnPlan(t, go, settings.floor).carry], ['rule', { effort: 'xhigh' }])
-  // The app's own max, a named one, a later level of another source, or another thread's record: the app's, kept.
+  // The app's own max, a later level of another source, or another thread's record: the app's, kept. A named one is
+  // the person's again (EFR-15), and a named max is kept all the same.
   assert.equal(resumedFrom(resumed, '').by, 'app')
-  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false, turn: 't1' })).by, 'app')
+  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false, turn: 't1' })).by, 'named')
+  assert.deepEqual(turnPlan(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false, turn: 't1' })), none, settings.floor), { carry: {} })
   assert.equal(resumedFrom(resumed, [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'manual', turn: 't2' })].join('\n')).by, 'app')
   assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }).replace('"th"', '"other"')).by, 'app')
   assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' })).by, 'app')
@@ -231,6 +233,12 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   const luna = { ...opened, model: 'gpt-6-luna', effort: 'low' }
   assert.deepEqual(turnPlan(luna, none, 'max'), { carry: { effort: 'high' }, by: 'rule' })
   assert.deepEqual(turnPlan(luna, none, 'medium'), { carry: { effort: 'medium' }, by: 'rule' })
+  // --resume brings a named level back as the person's: still outside the Min when no judge answers (EFR-15).
+  const line = (o) => JSON.stringify({ v: 1, harness: 'codex', session: 'th', at: 1, ...o })
+  const log = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ applied: 'low', by: 'named', turn: 't1' })].join('\n')
+  const back = resumedFrom(threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'low' }, list, 'medium'), log)
+  assert.equal(back.by, 'named')
+  assert.deepEqual(turnPlan(back, none, min.floor), { carry: {} })
   // A go-ahead goes out within Max too.
   const capped = await decide(inputFor(ctx(sent(opened, { effort: 'high' }, 'jev')), 'go', { ...settings, ceiling: 'medium' }, true), down)
   assert.deepEqual([capped.by, capped.effort], ['rule', 'medium'])

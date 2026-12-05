@@ -451,7 +451,8 @@ describe('auto', () => {
   })
 
   test('a chat reopened in a new process: the same when the continue comes through as a prompt nobody typed', async ($, on) => {
-    const { sent } = reopened(on, { ...LAST_MAX, effort: 'high', by: 'named', auto: false })
+    // A named level comes back outside a Min of max (EFR-15).
+    const { sent } = reopened(on, { ...LAST_MAX, effort: 'high', by: 'named', auto: false }, { savedSettings: { effortFloor: 'max' } })
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
     await $.prompt.submit({ text: 'Continue from where you left off.', wait: false, origin: { kind: 'auto_continuation' } as never })
     await step($, 'medium')

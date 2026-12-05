@@ -47,8 +47,10 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
  * A resumed thread as this client left it. threadFrom names the level a thread comes back with the app's; when the
  * record's last level for this thread (a decision for a turn that started, or an applied level) is that level and a
  * judge chose it, it is the
- * judge's again, so a judge's max is not carried on after --resume as if the app had set it (EFR-13 案C). `log`: the
- * record's text (window-judge.ts record, one event per line).
+ * judge's again, so a judge's max is not carried on after --resume as if the app had set it (EFR-13 案C). One the person
+ * named is theirs again, so it stays outside the Min as before the resume (EFR-15), as Claude Code's reopened chat keeps
+ * a named level (register.tsx lastApplied). One picked by hand stays the app's: a go-ahead after it is kept, not judged.
+ * `log`: the record's text (window-judge.ts record, one event per line).
  */
 export function resumedFrom(t: WindowThread, log: string): WindowThread {
   let last: { level: string; by: string } | undefined
@@ -69,7 +71,7 @@ export function resumedFrom(t: WindowThread, log: string): WindowThread {
       // A line cut short: the earlier ones stand.
     }
   }
-  return last && last.level === t.effort && (last.by === 'jev' || last.by === 'haiku') ? { ...t, by: last.by } : t
+  return last && last.level === t.effort && (last.by === 'jev' || last.by === 'haiku' || last.by === 'named') ? { ...t, by: last.by } : t
 }
 
 /**
