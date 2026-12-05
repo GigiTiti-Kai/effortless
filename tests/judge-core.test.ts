@@ -134,6 +134,34 @@ describe('judge core: floors, lean, range and save mode', () => {
   })
 })
 
+describe('judge core: max (EFR-13 案C and 案D)', () => {
+  test('carrying on keeps a current max only as xhigh; a max the judge picks for the message itself stands', async () => {
+    const atMax = { current: { model: 'opus' as const, effort: 'max' as const } }
+    const carried = await decide(input(atMax), ports(ok(jevReply('high', 0.6, { cont: 0.9 }))).p)
+    expect([carried.effort, carried.why, carried.verdict?.least]).toEqual(['xhigh', 'raised from high', 'xhigh'])
+    const picked = await decide(input(atMax), ports(ok(jevReply('max', 0.7, { cont: 0.9 }))).p)
+    expect(picked.effort).toBe('max')
+  })
+
+  test("on Fable a judge's max goes out at xhigh, a lean never tips it back up, and a named max or a Min of max still runs at max", async () => {
+    const fable = { current: { model: 'fable' as const, effort: 'high' as const } }
+    const jev = await decide(input(fable), ports(ok(jevReply('max', 0.9))).p)
+    expect([jev.by, jev.effort, jev.why, jev.verdict?.effort]).toEqual(['jev', 'xhigh', 'max only when named on Fable', 'max'])
+    // The record keeps Jev's own pick and odds, so the scorecard still counts its max.
+    expect(jev.event.judge).toMatchObject({ jev: { choice: 'max' }, leaned: 'max', bounded: 'xhigh', capped: 'xhigh' })
+    const haiku = await decide(input(fable), ports(undefined, '{"model":"fable","effort":"max","sure":0.9,"why":"audit"}').p)
+    expect([haiku.by, haiku.effort]).toEqual(['haiku', 'xhigh'])
+    const tipped = await decide(input({ ...fable, settings: { ...input().settings, bias: 1 } }), ports(ok(jevReply('xhigh', 0.5))).p)
+    expect([tipped.effort, tipped.why]).toEqual(['xhigh', '50% sure'])
+    const named = await decide(input({ ...fable, typed: 'max effort: audit the payment code' }), ports(ok(jevReply('max', 0.9))).p)
+    expect([named.by, named.effort]).toEqual(['named', 'max'])
+    const minMax = await decide(input({ ...fable, settings: { ...input().settings, floor: 'max' } }), ports(ok(jevReply('max', 0.9))).p)
+    expect([minMax.effort, minMax.why]).toEqual(['max', '90% sure'])
+    // Off Fable a judge's max runs as it is.
+    expect((await decide(input(), ports(ok(jevReply('max', 0.9))).p)).effort).toBe('max')
+  })
+})
+
 describe('judge core: the rules before the judge', () => {
   test('a named level runs past Min, Max and save mode, beats the phase, and the last one typed mid-turn counts', async () => {
     const strict = { ...input().settings, ceiling: 'medium' as const, saving: true }

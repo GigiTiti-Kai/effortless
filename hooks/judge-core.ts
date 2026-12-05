@@ -20,7 +20,7 @@ Models, cheapest first:
 - opus: hard debugging, architecture, large refactors, careful reviews.
 - fable: the hardest long-horizon or research-level work.
 
-Effort: low for quick answers, medium for normal work, high for hard problems, xhigh or max only for very hard ones.
+Effort: low for quick answers, medium for normal work, high for hard problems, xhigh for very hard ones. Pick max only for hard work handed off to finish without the person, where a missed edge case is costly (hunting security holes, building and checking end to end something that deletes data, sends messages or moves money, proving a result correct), or when the person explicitly asks for the deepest effort there is ("think hard" and "ultrathink" are not that); never for work they watch and steer step by step, a routine large change, an unclear request that needs a question first, something urgent, or only because the current effort is max.
 
 Effort is relative to the model in use ("Current" names it): a stronger model needs less effort for the same job. Opus at medium does about what Sonnet does at high, and Fable is stronger again. So for one and the same task pick one step lower on Opus than on Sonnet, and lower still on Fable; on Sonnet, go one step higher for hard work than you would on Opus.
 
@@ -95,10 +95,16 @@ export const JEV_EFFORTS: Record<Effort, { what: string; not_for: string; exampl
     not_for: 'A large but straightforward change or a normal review (high).',
     examples: ["We've tried three times to fix the race condition in the job queue; dig until you find the root cause.", '端末をまたいでオフラインでも編集できるように、データの持ち方と同期の仕組みを設計して'],
   },
+  // EFR-13 案A: max for hard work handed off where a missed edge case is costly; the examples are made up (EFR-5: never
+  // the owner's own messages) and kept apart from bench/judge-cases.json.
   max: {
-    what: 'The hardest research-level work, or the person explicitly asks for the deepest possible effort.',
-    not_for: 'Very hard engineering work that a long investigation can finish (xhigh).',
-    examples: ['Prove or disprove that this consensus algorithm stays safe under network partitions, with a full argument.'],
+    what: 'Hard work handed off to finish without the person, where a missed edge case is costly: hunting security holes, building and checking end to end something that deletes data, sends messages or moves money, proving a result or a formula correct. Or the person explicitly asks for the deepest possible effort.',
+    not_for: 'Work the person watches and steers step by step; a large change that follows a known routine; an unclear request that should get a question back first; anything urgent (xhigh or lower).',
+    examples: [
+      'Go through the admin API on your own for any way to read or change data you should not reach, fix what you find and prove each fix with a test. I will read the results tomorrow.',
+      'プラン変更の処理を作り直して。日割り・返金・二重請求のどれも起きないことを、途中で落ちた場合も含めて自分で最後まで確かめてから渡して',
+      'Prove or disprove that this consensus algorithm stays safe under network partitions, with a full argument.',
+    ],
   },
 }
 export const JEV_EFFORT_FOCUS = 'Judge how much looking things up, tool use and planning the request needs, not how long or casual the message is.'
@@ -220,14 +226,25 @@ export function carriesWork(texts: readonly string[]): string[] {
 
 /**
  * The floors the two Nouls set (at 0.5 or more): carrying on with work under way keeps at least the current
- * effort, and a message that needs looking things up gets at least medium.
+ * effort, up to xhigh, and a message that needs looking things up gets at least medium. Max is never carried on: it
+ * runs only when the judge picks it for the message itself (EFR-13 案C).
  */
 export function jevFloor(effort: Effort, current: Effort | undefined, continuesWork?: number, needsLookup?: number): Effort {
   const at = (e: Effort) => EFFORTS.indexOf(e)
   let floor: Effort = 'low'
   if (typeof needsLookup === 'number' && needsLookup >= 0.5) floor = 'medium'
-  if (current && typeof continuesWork === 'number' && continuesWork >= 0.5 && at(current) > at(floor)) floor = current
+  const kept = current === 'max' ? 'xhigh' : current
+  if (kept && typeof continuesWork === 'number' && continuesWork >= 0.5 && at(kept) > at(floor)) floor = kept
   return at(effort) < at(floor) ? floor : effort
+}
+
+/**
+ * A level a judge picked, as it goes out on a model: on Fable 5.2 a judge's max runs at xhigh, and max runs there only
+ * when the person names it (EFR-13 案D: Anthropic keeps Fable 5.2's max for rare work). Auto runs on Fable 5.2 alone
+ * (register.tsx cacheSafe), and the window clients tell the core opus.
+ */
+export function judgedOn(model: ModelKey | undefined, effort: Effort): Effort {
+  return model === 'fable' && effort === 'max' ? 'xhigh' : effort
 }
 
 /** The verdict's effort leaned by the person's effortBias, never below the floor Jev's Nouls set. */
@@ -426,12 +443,17 @@ export async function askJudges(message: string, current: Pick | null, context: 
   return { ...haiku, warn: jev.warn, fellBack: jev.fellBack, ms: ports.now() - start }
 }
 
-/** A verdict's level after the person's lean, Min, Max and save mode, and the reason shown for it. */
-export function settle(verdict: Pick, bias: number, floor: Effort, ceiling: Effort, saving: boolean) {
+/**
+ * A verdict's level after the person's lean, the model (judgedOn: after the lean, which could tip an unsure xhigh to
+ * max), Min, Max and save mode, and the reason shown for it. A Min of max still wins: the person set it.
+ */
+export function settle(verdict: Pick, bias: number, floor: Effort, ceiling: Effort, saving: boolean, model?: ModelKey) {
   const leaned = leanedVerdict(verdict, bias)
-  const inRange = bounded(leaned, floor, ceiling)
+  const onModel = judgedOn(model, leaned)
+  const inRange = bounded(onModel, floor, ceiling)
   const effort = capped(inRange, saving)
-  const why = effort !== inRange ? 'save mode' : inRange !== verdict.effort ? 'your settings' : verdict.why
+  const why =
+    effort !== inRange ? 'save mode' : inRange === verdict.effort ? verdict.why : inRange === onModel && onModel !== leaned ? 'max only when named on Fable' : 'your settings'
   return { leaned, inRange, effort, why }
 }
 
@@ -559,7 +581,7 @@ export async function decide(input: DecisionInput, ports: Ports): Promise<Decisi
   const rest = { ...(j.warn ? { warn: j.warn } : {}) }
   const verdict = j.verdict
   if (!verdict) return made(undefined, 'none', '', rest, record)
-  const { leaned, inRange, effort, why } = settle(verdict, s.bias, s.floor, s.ceiling, s.saving)
+  const { leaned, inRange, effort, why } = settle(verdict, s.bias, s.floor, s.ceiling, s.saving, input.current?.model)
   const haiku = verdict.by === 'haiku' ? { haiku: { effort: verdict.effort, ...(verdict.sure !== undefined ? { sure: verdict.sure } : {}) } } : {}
   const by = verdict.by === 'jev' ? 'jev' : 'haiku'
   return made(effort, by, why, { ...rest, verdict, ...(s.withModel ? { model: verdict.model } : {}) }, { ...record, ...haiku, leaned, bounded: inRange, capped: effort })

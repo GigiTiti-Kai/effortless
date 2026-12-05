@@ -1025,6 +1025,8 @@ describe('helpers', () => {
     expect(jevFloor('low', 'low', 0.9, 0.5)).toBe('medium')
     expect(jevFloor('low', undefined, 0.9, 0)).toBe('low')
     expect(jevFloor('max', 'medium', 0.9, 0.9)).toBe('max')
+    // Max is never carried on (EFR-13 案C): the floor stops at xhigh.
+    expect(jevFloor('low', 'max', 0.9, 0)).toBe('xhigh')
     expect(jevFloor('low', 'medium', undefined, undefined)).toBe('low')
   })
 
@@ -1660,6 +1662,20 @@ describe('model-aware effort', () => {
     expect(bodies[0].state).not.toHaveProperty('current_model')
     expect(bodies[0].questions).not.toHaveProperty('model')
     expect(bodies[0].state.task).not.toContain('Opus at medium does about what')
+  })
+
+  test("on Fable 5.2 a judge's max goes out at xhigh; a max named in the message goes out at max", async ($, on) => {
+    engine(on, {}, 'claude-fable-5-2')
+    mock.clock(on)
+    judgeSays(on, '{"model":"fable","effort":"max","why":"audit"}')
+    const sent = recordSteps(on)
+    for (const [turnId, text] of [['f1', 'audit the payment code on your own'], ['f2', 'max effort: audit the payment code on your own']] as const) {
+      await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+      for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-fable-5-2', effort: 'high', messageCount: 1 })) {
+        // drain
+      }
+    }
+    expect(sent.map(s => s.effort)).toEqual(['xhigh', 'max'])
   })
 })
 
@@ -4890,6 +4906,18 @@ describe('agent panel', () => {
     expect(await drawn(pane)).toContain('Medium')
     expect(await drawn(pane)).toContain('helpers start at medium')
     await pane.unmount()
+  })
+
+  test("with Helpers on, a judge's max for a subagent on Fable 5.2 goes out at xhigh", { options: { helpers: 'on' } } as never, async ($, on) => {
+    judgeSays(on, '{"model":"fable","effort":"max","why":"audit"}')
+    on('agent.spawn', () => ({ agentId: 'hf', model: 'claude-fable-5-2' }) as never)
+    const sent = recordSteps(on)
+    await start($, on)
+    await $.agent.spawn({ prompt: 'audit the payment code for ways to pay twice', description: 'audit payments', subagentType: 'general-purpose' } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'high', messageCount: 1, agentId: 'hf' } as never)) {
+      // drain
+    }
+    expect(sent.map(s => s.effort)).toEqual(['xhigh'])
   })
 
   test('a subagent\'s first request before its spawn resolves still gets the picked effort', { options: { helpers: 'on' } } as never, async ($, on) => {

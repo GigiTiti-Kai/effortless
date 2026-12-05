@@ -9,7 +9,7 @@ import { accent, setLight, setTheme, themedEls, type ThemeName, THEMES, tintHex 
 import { PILL_H, stepsFromTodos, thinkingSvg, THINK_W, withTaskCreated, withTaskUpdated } from './progress'
 import {
   askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, type DecisionEvent, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
-  jevFloor, jevRequest, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
+  jevFloor, jevRequest, judgedOn, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
   parseJevAnswer, parseVerdict, type Ports, ruleEffort, tipped, withAttachments, withCarried,
 } from './judge-core'
 
@@ -4392,7 +4392,9 @@ Saved to ${out}.md and .json` }
     }
     // A helper the judge picked an effort for at its spawn runs every request at it. Haiku takes no effort.
     if (e.agentId !== undefined && config.helpers === 'on' && typeof e.effort === 'string' && keyOf(e.model) !== 'haiku') {
-      const effort = await helperEffortOf($, e.agentId)
+      // The judge picked it before the subagent's model was known: a max goes out at xhigh on Fable 5.2 (judgedOn).
+      const picked = await helperEffortOf($, e.agentId)
+      const effort = picked && judgedOn(keyOf(e.model), picked)
       if (effort) {
         if (e.index === 0) void proof($, `helper ${e.agentId} request 0 (${e.model}): effort ${e.effort} -> ${effort}`)
         const result = yield* send({ ...e, effort })
