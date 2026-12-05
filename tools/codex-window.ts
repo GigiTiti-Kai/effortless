@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
-import { defaultFor, resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
+import { defaultFor, resumedFrom, threadFrom, took, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
 import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
@@ -60,7 +60,6 @@ const opened = await call<Opened>(opt.resume ? 'thread/resume' : 'thread/start',
 // The base is the config's level: a resumed thread may hold one this client chose last time.
 const config = await call<{ config: { model_reasoning_effort?: string | null } }>('config/read', {}).catch(() => undefined)
 let t = threadFrom(opened, list, config?.config.model_reasoning_effort)
-const rollout = opened.thread.path
 // A resumed thread's level may be one a judge chose here before: the record says so (no record yet: the app's).
 if (opt.resume) {
   let log = ''
@@ -69,15 +68,9 @@ if (opt.resume) {
   } catch {
     // No record yet.
   }
-  // The rollout shows which turns Codex started: a decision for one it never started never applied.
-  let started = ''
-  try {
-    if (rollout) started = readFileSync(rollout, 'utf8')
-  } catch {
-    // Not readable: every decision for a turn that started counts.
-  }
-  t = resumedFrom(t, log, started)
+  t = resumedFrom(t, log)
 }
+const rollout = opened.thread.path
 let auto = !opt['no-auto']
 let restoring = false
 let picked: string | undefined
@@ -249,7 +242,6 @@ while (true) {
   const ranWith = t // the thread as this turn started: its record names who chose its level, whatever came after
   const turn = await runTurn(typed, carry)
   const changed = elsewhere !== mark
-  if (decided) record(turn ? { ...decided, turn: turn.id } : decided)
   // The level this turn ran at, from its own turn_context. None seen (an ephemeral thread, a rollout not written
   // yet): nothing is recorded.
   let text = ''
@@ -259,11 +251,13 @@ while (true) {
     // Not written yet.
   }
   const seen = turn ? turnEffort(text, turn.id, defaultFor(list, ranWith.model)) : undefined
-  if (!turn || (!turn.ran && (seen === undefined ? text !== '' : seen === before.effort))) {
-    // Nothing was sent, or the model never answered and the turn left the level as it was (no turn_context, or one at
-    // the level in use before it: a hook stopped the turn; resumedFrom reads the record so too): the thread, who chose
-    // its level, a pick and an Auto off restore are as they were, unless another client changed the level meanwhile
-    // (that pick is the latest; only the message is taken back).
+  // A decision names its turn only when the turn took (took): one Codex refused, or one that took nothing, never applied.
+  const done = took(turn, seen, before.effort, text !== '')
+  if (decided) record(turn && done ? { ...decided, turn: turn.id } : decided)
+  if (!turn || !done) {
+    // Nothing was sent, or the turn took nothing (a hook stopped it): the thread, who chose its level, a pick and an
+    // Auto off restore are as they were, unless another client changed the level meanwhile (that pick is the latest;
+    // only the message is taken back).
     if (changed) {
       t = { ...t, messages: before.messages }
     } else {

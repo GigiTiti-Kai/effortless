@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
+import { resumedFrom, threadFrom, took, turnEffort } from '../hooks/adapters/codex.ts'
 import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide, jevRequest } from '../hooks/judge-core.ts'
 
@@ -282,28 +282,15 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   // With nothing applied, the last entry that set the thread's level; a level no entry set is the app's.
   assert.equal(resumedFrom(atLow, [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ decided: 'high', by: 'named', auto: false, turn: 't2' })].join('\n')).by, 'named')
   assert.equal(resumedFrom(atLow, [line({ applied: 'high', by: 'named', turn: 't1' })].join('\n')).by, 'app')
-  // With the rollout, a decision for a turn Codex never started (no turn_context: a hook stopped it first) counts for
-  // nothing, also at the same level: a judge's low after a named low leaves it named; a named medium after the app's
-  // medium leaves it the app's, so the Min holds, as in the window client after such a turn.
-  const started = (...turns) => turns.map(([turn, effort]) => JSON.stringify({ type: 'turn_context', payload: { turn_id: turn, effort } })).join('\n')
-  const sameLow = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ applied: 'low', by: 'named', turn: 't1' }), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')
-  assert.deepEqual(turnPlan(resumedFrom(atLow, sameLow, started(['t1', 'low'])), none, min.floor), { carry: {} })
-  assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'])).by, 'named')
-  const namedOverApp = [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'medium', by: 'named', auto: false, turn: 't2' })].join('\n')
-  assert.deepEqual(turnPlan(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'])), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
-  // Nor after another such turn at another level: neither took, so the named low is still the one in use.
-  const twoStopped = [...sameLow.split('\n').slice(0, 2), line({ decided: 'high', by: 'named', auto: false, turn: 't2' }), line({ decided: 'low', by: 'jev', auto: true, turn: 't3' })].join('\n')
-  assert.equal(resumedFrom(atLow, twoStopped, started(['t1', 'low'])).by, 'named')
-  // Also when Codex wrote its turn_context (real Codex does for a turn a hook stops, as measured in EFR-12), or with no
-  // rollout to tell: a turn the model never answered (no applied level) at the level in use leaves who chose it.
-  assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'], ['t2', 'low'])).by, 'named')
-  assert.equal(resumedFrom(atLow, sameLow).by, 'named')
-  assert.equal(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'], ['t2', 'medium'])).by, 'app')
-  // One at another level took (the thread came back at it): its chooser, as for a judge's max the model never answered.
-  const atMax = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'max' }, list, 'medium')
-  assert.equal(resumedFrom(atMax, [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'max', by: 'jev', auto: true, turn: 't2' })].join('\n'), started(['t1', 'medium'], ['t2', 'max'])).by, 'jev')
-  // A judge's choice of the same level is the judge's once the model answered (an applied level), as on the thread.
-  assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' }), line({ applied: 'low', by: 'jev', turn: 't2' })].join('\n')).by, 'jev')
+  // A turn that took nothing (took) is recorded without its id, as one Codex refused: a judge's low after a named low
+  // leaves it named; a named medium after the app's medium leaves it the app's, so the Min holds, as in the window
+  // client after such a turn.
+  const sameLow = [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true })].join('\n')
+  assert.deepEqual(turnPlan(resumedFrom(atLow, sameLow), none, min.floor), { carry: {} })
+  const namedOverApp = [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'medium', by: 'named', auto: false })].join('\n')
+  assert.deepEqual(turnPlan(resumedFrom(atMedium, namedOverApp), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
+  // A judge's choice of the same level is the judge's, as on the thread (sent).
+  assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
   for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
     const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)
@@ -332,6 +319,15 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   // A go-ahead goes out within Max too.
   const capped = await decide(inputFor(ctx(sent(opened, { effort: 'high' }, 'jev')), 'go', { ...settings, ceiling: 'medium' }, true), down)
   assert.deepEqual([capped.by, capped.effort], ['rule', 'medium'])
+})
+
+test('took: a turn the model never answered that left the level as it was took nothing, not even who chose it (EFR-15)', () => {
+  assert.equal(took(undefined, undefined, 'low', true), false) // Codex refused the turn
+  assert.equal(took({ ran: true }, undefined, 'low', true), true) // the model answered
+  assert.equal(took({ ran: false }, undefined, 'low', true), false) // no turn_context in a rollout that was read
+  assert.equal(took({ ran: false }, undefined, 'low', false), true) // no rollout to tell
+  assert.equal(took({ ran: false }, 'low', 'low', true), false) // its turn_context at the level in use (a hook stopped it)
+  assert.equal(took({ ran: false }, 'high', 'low', true), true) // at another level: that level took (real Codex, EFR-12)
 })
 
 test("ranAt: a level the harness ran other than the one sent is the app's, unless it is a judge's level from before (a refused set)", () => {

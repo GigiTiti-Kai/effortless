@@ -52,51 +52,40 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
  * a named level (register.tsx lastApplied). One picked by hand comes back held (window.ts): kept as it is, as it was
  * before EFR-15 when it came back as the app's, and a go-ahead after it is kept, not judged. When the record's last
  * level is not the thread's (a later turn started but never ran, so its level did not take), the last applied level
- * says who chose the one the thread came back at. A decision for a turn the rollout shows Codex never started (no
- * turn_context: a hook stopped it before its level took) counts for nothing, nor one for a turn the model never
- * answered (no applied level) at the level already in use: it leaves who chose that level, as the window client reads
- * such a turn.
- * `log`: the record's text (window-judge.ts record, one event per line). `rollout`: the thread's rollout, when readable
- * (without it, every decision for a turn that started counts).
+ * says who chose the one the thread came back at. A turn that took nothing (took) is recorded without its id, as one
+ * Codex refused: it counts for nothing here either. `log`: the record's text (window-judge.ts record, one event per
+ * line).
  */
-export function resumedFrom(t: WindowThread, log: string, rollout = ''): WindowThread {
+export function resumedFrom(t: WindowThread, log: string): WindowThread {
   let last: { level: string; by: string } | undefined
   let ran: typeof last // the last applied entry's level and chooser
   const setBy = new Map<string, NonNullable<typeof last>>() // the last entry that set each level
   const judged = new Set<string>() // turns a decision was recorded for: Auto was on in them
-  const started = rollout ? turnsIn(rollout) : undefined
-  const events: { turn?: string; by: string; decided?: string | null; applied?: string | null; reverted?: boolean }[] = []
   for (const line of log.split('\n')) {
     if (!line.includes(t.id)) continue
     try {
-      const e = JSON.parse(line) as (typeof events)[number] & { harness?: string; session?: string }
-      if (e.harness === t.harness && e.session === t.id && e.by) events.push(e)
+      const e = JSON.parse(line) as { harness?: string; session?: string; turn?: string; by?: string; decided?: string | null; applied?: string | null; reverted?: boolean }
+      if (e.harness !== t.harness || e.session !== t.id || !e.by) continue
+      // A decision for a turn Codex refused carries no turn id (codex-window.ts records it so): it never applied.
+      if (e.decided !== undefined && !e.turn) continue
+      if (e.decided !== undefined && e.turn) judged.add(e.turn)
+      const level = e.decided ?? e.applied
+      if (!level) continue
+      // A level that did not take (reverted) ran at the one in use before: whoever chose that one still did (ranAt).
+      // With no applied entry yet (the turns before were never answered), the last entry that set that level says who.
+      const before = ran ? (ran.level === level ? ran : undefined) : setBy.get(level)
+      const next = e.applied !== undefined && e.reverted && before ? before : { level, by: e.by }
+      // A line at the same level by a rule, or by the app in a turn Auto judged, leaves a level the person named or picked
+      // by hand theirs: a go-ahead or thanks that kept it, written before EFR-15, or the app's as a resume before EFR-15
+      // took it back. In a turn with no decision Auto was off: the app's level (the base /auto off puts back) is the app's.
+      const theirs = (last?.by === 'named' || last?.by === 'manual') && last.level === level
+      const kept = theirs && (next.by === 'rule' || (next.by === 'app' && e.turn !== undefined && judged.has(e.turn)))
+      last = kept && last ? last : next
+      if (e.applied !== undefined) ran = last
+      setBy.set(level, last)
     } catch {
       // A line cut short: the earlier ones stand.
     }
-  }
-  const answered = new Set(events.filter(e => e.applied !== undefined).map(e => e.turn)) // turns with an applied level
-  for (const e of events) {
-    // A decision for a turn Codex refused carries no turn id (codex-window.ts records it so): it never applied. Nor
-    // one for a turn Codex never started, by the rollout; nor one for a turn the model never answered at the level
-    // already in use (a hook stopped it), which leaves who chose that level.
-    if (e.decided !== undefined && (!e.turn || (started && !started.has(e.turn)))) continue
-    if (e.decided !== undefined && !answered.has(e.turn) && e.decided === last?.level) continue
-    if (e.decided !== undefined && e.turn) judged.add(e.turn)
-    const level = e.decided ?? e.applied
-    if (!level) continue
-    // A level that did not take (reverted) ran at the one in use before: whoever chose that one still did (ranAt).
-    // With no applied entry yet (the turns before were never answered), the last entry that set that level says who.
-    const before = ran ? (ran.level === level ? ran : undefined) : setBy.get(level)
-    const next = e.applied !== undefined && e.reverted && before ? before : { level, by: e.by }
-    // A line at the same level by a rule, or by the app in a turn Auto judged, leaves a level the person named or picked
-    // by hand theirs: a go-ahead or thanks that kept it, written before EFR-15, or the app's as a resume before EFR-15
-    // took it back. In a turn with no decision Auto was off: the app's level (the base /auto off puts back) is the app's.
-    const theirs = (last?.by === 'named' || last?.by === 'manual') && last.level === level
-    const kept = theirs && (next.by === 'rule' || (next.by === 'app' && e.turn !== undefined && judged.has(e.turn)))
-    last = kept && last ? last : next
-    if (e.applied !== undefined) ran = last
-    setBy.set(level, last)
   }
   // A later level that never took (its turn started but did not run, so nothing was applied): the last applied level,
   // or with none applied the last entry that set the thread's level, says who chose it.
@@ -106,19 +95,17 @@ export function resumedFrom(t: WindowThread, log: string, rollout = ''): WindowT
   return found.by === 'manual' ? { ...t, by: 'manual', held: true } : t
 }
 
-/** The ids of the turns a rollout shows Codex started: each has a turn_context. */
-function turnsIn(rollout: string): Set<string> {
-  const ids = new Set<string>()
-  for (const line of rollout.split('\n')) {
-    if (!line.includes('"turn_context"')) continue
-    try {
-      const e = JSON.parse(line) as { type?: string; payload?: { turn_id?: string } }
-      if (e.type === 'turn_context' && e.payload?.turn_id) ids.add(e.payload.turn_id)
-    } catch {
-      // A line cut short while Codex writes it: the others stand.
-    }
-  }
-  return ids
+/**
+ * Whether a turn took: Codex started it, and the model answered or the turn left Codex at another level than the one in
+ * use before it (its turn_context: real Codex writes one also for a turn a hook stops, EFR-12). One the model never
+ * answered whose turn_context is missing from a rollout that was read, or shows the level in use before it, took
+ * nothing, not even who chose that level: the window client puts the thread back as it was and records the decision
+ * without the turn's id (resumedFrom). `read`: the rollout could be read; without it a started turn counts as taken.
+ */
+export function took(turn: { ran: boolean } | undefined, seen: AppliedLevel | null | undefined, before: AppliedLevel | null, read: boolean): boolean {
+  if (!turn) return false
+  if (turn.ran) return true
+  return seen === undefined ? !read : seen !== before
 }
 
 /**
