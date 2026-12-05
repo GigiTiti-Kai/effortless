@@ -27,8 +27,9 @@ export type WindowThread = {
    * EFR-15 it came back as the app's and was kept as it is; it still is: Min stays out of it, and a go-ahead keeps it
    * rather than judging it as after a pick made in this run. Gone once anyone chooses a level (sent). */
   held?: boolean
-  /** The level in use before the last one sent, and who chose it (EFR-15): a later turn that runs at it again (the one
-   * sent never took, as when a hook stopped its turn) keeps that chooser (ranAt). */
+  /** The level last seen in use, and who chose it, while the levels sent since have not been seen to take (EFR-15): a
+   * turn that runs at it again (they never took, as when a hook stopped their turns) keeps that chooser (ranAt). Gone
+   * once a turn shows the level it ran at. */
   prev?: { effort: AppliedLevel | null; by: AppliedEvent['by'] }
 }
 
@@ -119,16 +120,19 @@ function dropMax(t: WindowThread, floor: Effort): { effort?: Effort } {
  * The thread after the harness said what level the turn ran at. A level other than the one sent is what runs now, the
  * app's; but when it is the level in use before the turn (the harness refused the set) and a judge chose that one, it
  * stays the judge's, so its max is lowered again on the next message (EFR-13 案C); one the person named stays theirs,
- * so it stays outside the Min (EFR-15). The same for the level before that, when the last one sent never took (prev).
+ * so it stays outside the Min (EFR-15). The same for the level last seen in use, when the levels sent since never took
+ * (prev).
  */
 export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel | null): WindowThread {
-  if (ran === t.effort) return t
-  // The level in use before the turn, or the one before that when the last level sent never took (prev).
-  const from = ran === before.effort ? before : ran === before.prev?.effort ? before.prev : undefined
+  // The level the turn ran at is seen in use: nothing sent waits to take any more (prev).
+  const { prev, ...now } = t
+  if (ran === t.effort) return prev ? now : t
+  // The level in use before the turn, or the one last seen in use when the levels sent since never took (prev).
+  const from = ran === before.effort ? before : ran === prev?.effort ? prev : undefined
   const kept = from && (from.by === 'jev' || from.by === 'haiku' || from.by === 'named')
   // One the person picked by hand is held, as it was kept before EFR-15 (see held).
   const held = from?.by === 'manual'
-  return { ...sent(t, {}, from && (kept || held) ? from.by : 'app'), effort: ran, ...(held ? { held } : {}) }
+  return { ...sent(now, {}, from && (kept || held) ? from.by : 'app'), effort: ran, ...(held ? { held } : {}) }
 }
 
 /**
@@ -167,7 +171,8 @@ export function sent(t: WindowThread, carried: { effort?: string }, by?: Applied
   const { held, ...rest } = t
   // A level sent, or anyone choosing one, ends a held level.
   const keeps = held && !carried.effort && !by ? { held } : {}
-  const moved = carried.effort && carried.effort !== t.effort ? { prev: { effort: t.effort, by: t.by } } : {}
+  // The level last seen in use stays the one to go back to until a turn shows what ran (ranAt).
+  const moved = carried.effort && carried.effort !== t.effort ? { prev: t.prev ?? { effort: t.effort, by: t.by } } : {}
   return { ...rest, ...(carried.effort ? { effort: carried.effort } : {}), ...(by ? { by } : {}), ...keeps, ...moved }
 }
 

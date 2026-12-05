@@ -296,11 +296,15 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   const refused = ranAt(sent(namedLow, { effort: 'high' }, 'jev'), namedLow, 'low')
   assert.deepEqual([refused.effort, refused.by, turnPlan(refused, none, min.floor)], ['low', 'named', { carry: {} }])
   // A named high whose turn a hook stopped never took: the next turn ran at the named low again, which stays named.
-  const lowFirst = sent(opened, { effort: 'low' }, 'named')
+  const lowFirst = ranAt(sent(opened, { effort: 'low' }, 'named'), opened, 'low')
   const stopped = sent(lowFirst, { effort: 'high' }, 'named')
   const ranLow = ranAt(stopped, stopped, 'low')
   assert.deepEqual([ranLow.effort, ranLow.by, turnPlan(ranLow, none, min.floor)], ['low', 'named', { carry: {} }])
   assert.equal(ranAt(stopped, stopped, 'medium').by, 'app')
+  // Also after two levels sent that never took; but once a turn shows a level took, an earlier one is not gone back to.
+  assert.equal(ranAt(sent(stopped, { effort: 'medium' }, 'jev'), stopped, 'low').by, 'named')
+  const tookHigh = ranAt(stopped, stopped, 'high')
+  assert.deepEqual([tookHigh.by, tookHigh.prev, ranAt(tookHigh, tookHigh, 'low').by], ['named', undefined, 'app'])
   // A level this message names that the model does not offer: nothing is sent, and the Min does not act on it.
   const noLow = { ...opened, levels: { ...opened.levels, 'gpt-6.2-sol': ['medium', 'high', 'xhigh', 'max'] } }
   const lowNamed = await decide(inputFor(noLow, 'low effort: rename the helper', { ...settings, floor: 'high' }, true), down)
@@ -314,7 +318,8 @@ test("ranAt: a level the harness ran other than the one sent is the app's, unles
   const judgedMax = sent(opened, { effort: 'max' }, 'jev')
   const toXhigh = sent(judgedMax, { effort: 'xhigh' }, 'rule')
   assert.deepEqual([ranAt(toXhigh, judgedMax, 'max').effort, ranAt(toXhigh, judgedMax, 'max').by], ['max', 'jev'])
-  assert.equal(ranAt(toXhigh, judgedMax, 'xhigh'), toXhigh)
+  const tookXhigh = ranAt(toXhigh, judgedMax, 'xhigh')
+  assert.deepEqual([tookXhigh.effort, tookXhigh.by, tookXhigh.prev], ['xhigh', 'rule', undefined])
   assert.equal(ranAt(toXhigh, judgedMax, 'high').by, 'app')
   // One picked by hand that the harness ran again is held (EFR-15): kept as it is, as before, when it was the app's.
   const manualMax = sent(opened, { effort: 'max' }, 'manual')
