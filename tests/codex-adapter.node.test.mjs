@@ -210,6 +210,32 @@ test("Auto off when the base cannot be sent: the level keeps its chooser, so a j
   assert.deepEqual(turnPlan(afterBaseMax, none, settings.floor), { carry: {} })
 })
 
+test("Min holds where the level in use passed (EFR-15): a go-ahead and a message no judge answers send the Min, by rule; a level picked by hand or named stays", async () => {
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const min = { ...settings, floor: 'max' }
+  const ctx = (t) => remember(remember(t, 'user', 'refactor the parser'), 'assistant', 'Refactored. Next I will run the tests.')
+  // The thread opened at the app's medium.
+  const go = await decide(inputFor(ctx(opened), 'go', min, true), down)
+  assert.deepEqual([go.by, go.effort], ['rule', 'max'])
+  assert.deepEqual(turnPlan(opened, go, min.floor), { carry: { effort: 'max' }, by: 'rule' })
+  const none = await decide(inputFor(opened, 'now migrate the refunds table', min, true), down)
+  assert.deepEqual([none.by, none.effort], ['none', undefined])
+  const plan = turnPlan(opened, none, min.floor)
+  assert.deepEqual(plan, { carry: { effort: 'max' }, by: 'rule' })
+  // At the Min already: nothing more to send.
+  assert.deepEqual(turnPlan(sent(opened, plan.carry, plan.by), none, min.floor), { carry: {} })
+  // A level the person picked (/effort, another client) or named is outside the Min.
+  assert.deepEqual(turnPlan(sent(opened, { effort: 'low' }, 'manual'), none, min.floor), { carry: {} })
+  assert.deepEqual(turnPlan(sent(opened, { effort: 'low' }, 'named'), none, min.floor), { carry: {} })
+  // A Min the model does not offer: its highest level, as a max goes to an agent without max (acp.ts levelFor).
+  const luna = { ...opened, model: 'gpt-6-luna', effort: 'low' }
+  assert.deepEqual(turnPlan(luna, none, 'max'), { carry: { effort: 'high' }, by: 'rule' })
+  assert.deepEqual(turnPlan(luna, none, 'medium'), { carry: { effort: 'medium' }, by: 'rule' })
+  // A go-ahead goes out within Max too.
+  const capped = await decide(inputFor(ctx(sent(opened, { effort: 'high' }, 'jev')), 'go', { ...settings, ceiling: 'medium' }, true), down)
+  assert.deepEqual([capped.by, capped.effort], ['rule', 'medium'])
+})
+
 test("ranAt: a level the harness ran other than the one sent is the app's, unless it is a judge's level from before (a refused set)", () => {
   const judgedMax = sent(opened, { effort: 'max' }, 'jev')
   const toXhigh = sent(judgedMax, { effort: 'xhigh' }, 'rule')

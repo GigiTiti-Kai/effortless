@@ -41,8 +41,8 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     typed,
     context: contextFrom(t.messages),
     current: { model: 'opus', effort },
-    // A go-ahead keeps the level in use, but not a max a judge picked (EFR-13 案C); a Min of max keeps it.
-    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && settings.floor !== 'max' ? 'xhigh' : effort,
+    // A go-ahead keeps the level in use, but not a max a judge picked (EFR-13 案C); within Min and Max, so a Min of max keeps it.
+    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') ? 'xhigh' : effort,
     settings: { ...settings, withModel: false },
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,
@@ -67,7 +67,8 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
  * What to send and who chose it. A level the model does not offer changes nothing and names nobody. A judge's max goes
  * to Fable 5.2 as xhigh, also with a Min of max; one only the person's settings raised to max stays (sentOn, EFR-13 案D). When no level of this message's
  * goes out (no judge answered, or the model does not offer the one judged), the level in use stays, but not a judge's
- * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max.
+ * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max; nor a level under the Min: it goes up to the
+ * Min, by rule (EFR-15).
  */
 export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'verdict'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
   const effort = d.effort && sentOn(t.model, d.effort, (d.by === 'jev' || d.by === 'haiku') && d.verdict?.effort === 'max')
@@ -75,7 +76,21 @@ export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'v
   const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
   if (by) return { carry, by }
   const drop = dropMax(t, floor)
-  return drop.effort ? { carry: drop, by: 'rule' } : { carry: {} }
+  const fix = drop.effort ? drop : upToMin(t, floor)
+  return fix.effort ? { carry: fix, by: 'rule' } : { carry: {} }
+}
+
+/**
+ * Where a level in use under the Min goes when no level of this message's goes out (EFR-15): the lowest level at or
+ * above the Min the model offers, or its highest when it offers none (as a max goes to an agent without max, acp.ts
+ * levelFor). A level the person picked or named stays, as it does past Min elsewhere.
+ */
+function upToMin(t: WindowThread, floor: Effort): { effort?: Effort } {
+  const at = EFFORTS.indexOf(t.effort as Effort)
+  if (at < 0 || at >= EFFORTS.indexOf(floor) || t.by === 'manual' || t.by === 'named') return {}
+  const offered = EFFORTS.filter(e => t.levels[t.model]?.includes(e))
+  const to = offered.find(e => EFFORTS.indexOf(e) >= EFFORTS.indexOf(floor)) ?? offered.at(-1)
+  return to && EFFORTS.indexOf(to) > at ? { effort: to } : {}
 }
 
 /**

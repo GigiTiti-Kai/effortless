@@ -454,9 +454,10 @@ export function settle(verdict: Pick, bias: number, floor: Effort, ceiling: Effo
   return { leaned, inRange, effort, why }
 }
 
-/** Thanks is low within Min and Max; a go-ahead keeps the session's own effort (nothing, when it is not known yet). */
+/** Thanks is low within Min and Max; a go-ahead keeps the session's own effort within them too (EFR-15), nothing when
+ * it is not known yet. */
 export function ruleEffort(thanks: boolean, sessionEffort: Effort | undefined, floor: Effort, ceiling: Effort): Effort | undefined {
-  return thanks ? bounded('low', floor, ceiling) : sessionEffort
+  return thanks ? bounded('low', floor, ceiling) : sessionEffort && bounded(sessionEffort, floor, ceiling)
 }
 
 export type DecisionInput = {

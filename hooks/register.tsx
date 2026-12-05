@@ -383,7 +383,7 @@ let freshTurn = false
 // A judge chose the pick for the coming turn's own message (prompt.submit, or decideCarried at its start).
 let judgedThisTurn = false
 
-/** Thanks: low within Min and Max. A go-ahead: the session's own effort, so nothing is rewritten. No judge either way. */
+/** Thanks: low within Min and Max. A go-ahead: the session's own effort within them too (EFR-15). No judge either way. */
 async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)): Promise<Effort | undefined> {
   const inUse = await sessionModel($)
   await choose($, effort ? { model: inUse, effort, why: thanks ? 'thanks' : 'a go-ahead: the session effort', by: 'rule' } : null)
@@ -425,6 +425,21 @@ async function dropCarriedMax($: EngineInterface, modelId: string) {
   await choose($, { ...last, effort: kept, why: 'max is not carried on', by: 'rule' })
   await recordPick($, kept, 'rule')
   void proof($, `a turn no judge decided for: the judge's max is not carried on, ${kept}`)
+}
+
+/**
+ * Min holds on a turn no judge decided for too (EFR-15): an Auto pick under it (made before the Min was raised) or, with
+ * no pick, the app's own level under it goes up to the Min, by rule. A named or manual pick stays outside the Min, and
+ * where Auto changes no effort (Auto off, Haiku, a cache-unsafe model) nothing changes.
+ */
+async function raiseToMin($: EngineInterface, model: string, appEffort: unknown) {
+  const last = await read($, pick)
+  const at = EFFORTS.indexOf((last?.effort ?? appEffort) as Effort)
+  if (at < 0 || at >= EFFORTS.indexOf(config.floor) || (last && !AUTO_BY.includes(last.by))) return
+  if (!(await read($, isAuto)) || keyOf(model) === 'haiku' || !cacheSafe(model)) return
+  await choose($, { ...(last ?? { model: await sessionModel($) }), effort: config.floor, why: 'your Min', by: 'rule' })
+  await recordPick($, config.floor, 'rule')
+  void proof($, `a turn no judge decided for: ${EFFORTS[at]} is under your Min, ${config.floor}`)
 }
 
 /** A skill's text joined the main chat: a break. Its own effort: holds the turn; else the table's phase starts, or ends. */
@@ -4443,6 +4458,7 @@ Saved to ${out}.md and .json` }
         if (at) void proof($, `turn started with no message: the ${phaseNow.name} phase, ${at}`)
       }
       if (!judgedThisTurn) await dropCarriedMax($, e.model)
+      if (!judgedThisTurn) await raiseToMin($, e.model, e.effort)
       judgedThisTurn = false
       freshTurn = false
       // A /name whose skill never loaded is not left armed for a later one.
@@ -4457,7 +4473,10 @@ Saved to ${out}.md and .json` }
     if (e.agentId === undefined && routed && (await read($, isAuto))) {
       const to = MODELS.find(m => m.key === routed)!.id
       const picked = await read($, pick)
-      const effort = e.index === 0 ? (picked?.effort ?? e.effort) : e.effort
+      // A later request carries the app's own level, which a break makes go out: never under the Min (EFR-15), unless a
+      // skill's own level holds the turn.
+      const own = !skillHold && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, config.floor, 'max') : e.effort
+      const effort = e.index === 0 ? (picked?.effort ?? e.effort) : own
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.
       void proof($, `request ${e.index}: ${e.model} -> ${to} at ${goesOutAt(e.index, effort, to) ?? effort ?? 'none'}`)

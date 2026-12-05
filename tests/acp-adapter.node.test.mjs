@@ -54,6 +54,15 @@ test("Hermes: when no judge answers after a judged max, xhigh is set, by rule (E
   assert.deepEqual(turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
 })
 
+test("Min holds when no judge answers (EFR-15): the agent's level goes up to it, or to its highest level when it has no max", async () => {
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  for (const [options, min, to] of [[hermes('medium'), 'high', 'high'], [hermes('medium'), 'max', 'max'], [grok, 'max', 'xhigh']]) {
+    const t = sessionFrom(options === grok ? 'grok' : 'hermes', 's', options)
+    const d = await decide(inputFor(t, 'now migrate the refunds table', { ...settings, floor: min }, true), down)
+    assert.deepEqual(turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, min), { carry: { effort: to }, by: 'rule' })
+  }
+})
+
 test("a judged max on an agent with no max goes as its highest level, xhigh (the owner's decision, EFR-12)", async () => {
   for (const [harness, options] of [['grok', grok], ['agy', agy]]) {
     const t = sessionFrom(harness, 's', options)

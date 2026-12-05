@@ -42,7 +42,7 @@ GigiTiti-Kai/effortless の main（effort 自動切替 2a と、区切りでの�
 
    出てきた SHA を控える。4章で、入ったものと同じかを照らし合わせる。
 
-3. 普段の effort を決めておく。相づち（「ok」「はい」「続けて」）は、ふつうは判定役を呼ばずにセッションの effort で送られる（6章）。いまの `settings.json` は `effortLevel` が `high`、`modelSettings` で Opus 5.5 が `medium`、Fable 5.2 が `xhigh` になっている
+3. 普段の effort を決めておく。相づち（「ok」「はい」「続けて」）は、ふつうは判定役を呼ばずにセッションの effort で送られる（設定の Min と Max の内側に収める。6章）。いまの `settings.json` は `effortLevel` が `high`、`modelSettings` で Opus 5.5 が `medium`、Fable 5.2 が `xhigh` になっている
 
 ## 1. バックアップ
 
@@ -152,7 +152,7 @@ claude plugin install effortless@effortless-fork
 | `session_id` | チャットの ID。ステータスラインの入力 JSON の `session_id` と同じ値。ファイル名にも使う |
 | `effort` | そのリクエストが実際に出た effort（`low`〜`max`）。effort を持たないモデル（Haiku）では `null` |
 | `auto` | Auto が決めた値なら `true`（`by` が `jev`・`haiku`・`rule`・`phase`）。それ以外は `false` |
-| `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼の決まり）、`phase`（段階の表）、`manual`（アプリの effort やボタンで本人が選んだ）、`named`（メッセージで水準を指定した）、`skill`（スキルの設定欄の effort）、`app`（mod は書き換えず、アプリの effort がそのまま出た。Auto off も含む） |
+| `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼の決まり、判定役の max を xhigh にした、Min へ上げた）、`phase`（段階の表）、`manual`（アプリの effort やボタンで本人が選んだ）、`named`（メッセージで水準を指定した）、`skill`（スキルの設定欄の effort）、`app`（mod は書き換えず、アプリの effort がそのまま出た。Auto off も含む） |
 | `said` | `by` が `jev`・`haiku` のときだけ。判定役自身の答え（寄せ・Min・Max を掛ける前）。開き直したチャットが、判定役が max と答えたのか、Min が上げた max なのかを知るため（Fable 5.2 では前者だけ xhigh で送る）。EFR-14 より前のファイルには無い |
 | `at` | 書いた時刻（unix 秒）。値が変わったときだけ進む |
 
@@ -173,7 +173,7 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 | `session` | チャットの ID。トランスクリプトのファイル名（`<チャットID>.jsonl`）と同じ値 |
 | `at` | 判定した時刻（unix 秒） |
 | `decided` | 決めた水準（`low`〜`max`）。判定役が答えず何も変えなかったときは `null` |
-| `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
+| `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼、判定役の max を xhigh にした、Min へ上げた）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
 | `auto` | `named` と `none` 以外は `true` |
 | `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準（Fable 5.2 へ xhigh で送ったときも、ここは判定役の max のまま。送った水準は state の `effort` に出る）、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
 
@@ -190,6 +190,7 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 - 段階の途中で、誰も打っていないターン（subagent の知らせなど）が始まったとき。`by` は `phase`
 - 途中で打ったメッセージが自分のターンを始めたとき。名指しなら `named`、相づち・お礼なら `rule`、段階なら `phase`
 - 段階の表にあるスキルと一緒に水準を名指しして打ったとき。`by` は `named`
+- 判定役が決めなかったターンの始まりで、今の水準（Auto の水準、無ければアプリの水準）が設定の Min より低く、Min に上げたとき。`by` は `rule`
 
 このため、集計の `decisions` は打った入力の数と一致しない。段階の表のスキルが読まれるたびと、段階中に誰も打っていないターンが始まるたびに1行増える。
 
@@ -267,9 +268,11 @@ weighted cost in all: 553722, per typed prompt: 27686
 | --- | --- |
 | 「Use high effort」「max effort」のように水準を名指し | その水準（判定役は呼ばない） |
 | 段階の中（段階の表のスキルが読まれた後） | その段階の水準（判定役は呼ばない）。相づちも同じ |
-| 「ok」「はい」「続けて」などの相づち | セッションの effort（判定役は呼ばない）。ただし Claude の直前の返答が質問で終わっていたときは、相づちでも判定役が決める |
-| 「ありがとう」だけ | low |
+| 「ok」「はい」「続けて」などの相づち | セッションの effort（判定役は呼ばない）。設定の Min より低ければ Min、Max より高ければ Max。ただし Claude の直前の返答が質問で終わっていたときは、相づちでも判定役が決める |
+| 「ありがとう」だけ | low（設定の Min が上ならその Min） |
 | それ以外 | 判定役が決めた水準。設定 `judge` が `jev`、または `auto` で TypeSafe の鍵があるときは Jev が答える（0.2秒ほど）。Jev が落ちた・3秒で答えない・読めない答えを返したときだけ Haiku が代わる。`haiku`（既定）なら Haiku が答える（約1秒待つ） |
+
+設定の Min（`effortFloor`）は、判定役が決めた水準のほか、Auto がアプリ自身の水準をそのまま通していた所にも効く（EFR-15）。相づち、判定役が答えなかったメッセージ（チャットの最初のメッセージも）、subagent の知らせなど誰も打っていないターン、会話の途中で Min を上げた後のターン、安いモデルへ振り分けたリクエストの区切り（ToolSearch など）の後、Codex などの窓口クライアントの相づちと答えの無いメッセージ。名指しの水準・本人が選んだ水準・スキル自身の水準は今までどおり Min の外。Auto が off のとき、Haiku、Auto が休むモデルでは何もしない。Fable 5.2 では、判定役自身が答えた max は Min が max でも xhigh で送る（下の案D）。
 
 判定役が max を選ぶのは、人の手を離れて解かせる難しい仕事で、エッジケースの見落としが高くつくもの（脆弱性探し、データを消す・送る・お金を動かす処理を端から端まで作って確かめる仕事、証明や数式の正しさ）と、いちばん深い水準を頼まれたときだけ（EFR-13 の案A・E）。max については次の2つも決まっている。
 

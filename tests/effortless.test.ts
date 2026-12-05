@@ -1885,35 +1885,35 @@ describe('model-aware effort', () => {
   })
 })
 
-describe('max (EFR-13 案C and 案D)', () => {
-  /** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
-  const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
-    engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
-    mock.clock(on)
-    // What the judge (Haiku) answers next; 'none' is no usable answer.
-    const judge = { says: verdict }
-    const asked: string[] = []
-    on('model.complete', (_$, e) => {
-      asked.push(e.prompt)
-      return { value: { isAnswered: true as const, text: judge.says, usage: USAGE } }
-    })
-    const written: Record<string, string> = {}
-    on('fs.write', (_$, e) => {
-      written[String(e.path)] = String(e.text)
-      return { value: undefined } as never
-    })
-    const sent = recordSteps(on)
-    on('turn.complete', () => ({ text: '' }) as never)
-    const at = async (turnId: string, index: number, m = model, agentId?: string) => {
-      for await (const _ of $.turn.step({ turnId, index, model: m, effort: 'high', messageCount: 1, ...(agentId ? { agentId } : {}) } as never)) {
-        // drain
-      }
+/** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
+const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
+  engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
+  mock.clock(on)
+  // What the judge (Haiku) answers next; 'none' is no usable answer.
+  const judge = { says: verdict }
+  const asked: string[] = []
+  on('model.complete', (_$, e) => {
+    asked.push(e.prompt)
+    return { value: { isAnswered: true as const, text: judge.says, usage: USAGE } }
+  })
+  const written: Record<string, string> = {}
+  on('fs.write', (_$, e) => {
+    written[String(e.path)] = String(e.text)
+    return { value: undefined } as never
+  })
+  const sent = recordSteps(on)
+  on('turn.complete', () => ({ text: '' }) as never)
+  const at = async (turnId: string, index: number, m = model, agentId?: string) => {
+    for await (const _ of $.turn.step({ turnId, index, model: m, effort: 'high', messageCount: 1, ...(agentId ? { agentId } : {}) } as never)) {
+      // drain
     }
-    const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
-    const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
-    return { asked, judge, sent, at, typed, done, log: () => written['/x/proof.log'] ?? '' }
   }
+  const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
+  return { asked, judge, sent, at, typed, done, log: () => written['/x/proof.log'] ?? '' }
+}
 
+describe('max (EFR-13 案C and 案D)', () => {
   test("an app command, or a message no judge answers, starts a turn no judge decided for: a judge's max goes down to xhigh", async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5')
     await c.typed('audit the payment code on your own')
@@ -2116,6 +2116,106 @@ describe('max (EFR-13 案C and 案D)', () => {
     await $.agent.spawn({ prompt: 'audit the refunds', description: 'refunds', subagentType: 'general-purpose' } as never)
     await c.at('t1', 0, 'claude-fable-5-1', 'h51')
     expect(c.sent.map(s => s.effort)).toEqual(['max'])
+  })
+})
+
+// Short names: past a size, `claude plugin test` loses this file's whole report ("the file did not load"; EFR-15).
+describe('Min (EFR-15)', () => {
+  // The judge answers below max: a max it answered itself still goes to Fable 5.2 as xhigh, whatever the Min (案D).
+  const HIGH = '{"model":"opus","effort":"high","why":"audit"}'
+
+  test('a go-ahead runs at Min, not the app level', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('continue')
+    await c.at('t2', 0)
+    await c.done('t2')
+    await c.typed('続けて')
+    await c.at('t3', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'max'])
+    expect(c.asked.length).toBe(1)
+  })
+
+  test('a go-ahead runs at Max, not above it', { options: { effortCeiling: 'medium' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"opus","effort":"medium","why":"edit"}')
+    await c.typed('rename the helper in utils')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('continue')
+    await c.at('t2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['medium', 'medium'])
+  })
+
+  test('a go-ahead as the first message runs at Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    await c.typed('continue')
+    await c.at('t1', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max'])
+    expect(c.asked.length).toBe(0)
+  })
+
+  test('an unanswered first message runs at Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', 'none')
+    on('tool.call', () => ({ result: 'ok', isError: false }) as never)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.at('t1', 1)
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t1', 2)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'max'])
+    expect(c.log()).toContain('under your Min')
+  })
+
+  test('a Min raised mid-chat holds on the next turns', async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    on('config.set', (_$, e) => ({ value: e.value }) as never)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await $.command.run({ command: 'effortless', args: 'settings' } as never)
+    const panel = await $.ui.mount({ plugin: 'effortless', surface: 'desktop', ...BAND } as never)
+    await panel.press({ key: 'settings-card-effort' })
+    await panel.select({ key: 'settings-floor', value: 'max' })
+    await panel.press({ key: 'settings-save' })
+    await panel.unmount()
+    await c.at('notice', 0)
+    await c.done('notice')
+    c.judge.says = 'none'
+    await c.typed('and the refunds too')
+    await c.at('t2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'max', 'max'])
+  })
+
+  test('a routed prompt keeps Min after a break', { options: { modelAuto: 'on', effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"sonnet","effort":"high","why":"edit"}')
+    on('skill.prompt', (_$, e) => ({ text: e.text }))
+    on('tool.call', async (_$, e) => {
+      // A skill whose own file sets high: the app sends high for the rest of the turn, and that stays outside the Min.
+      if (e.tool === 'Skill') await $.skill.prompt({ skill: 'probe-high', text: 'the skill', frontmatter: { effort: 'high' }, source: 'plugin' } as never)
+      return { result: 'ok', isError: false } as never
+    })
+    await c.typed('rename the helper and update its callers')
+    await c.at('t1', 0)
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t1', 1)
+    await $.tool.call({ tool: 'Skill', skill: 'probe-high' } as never)
+    await c.at('t1', 2)
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-sonnet-5-5 max', 'claude-sonnet-5-5 max', 'claude-sonnet-5-5 high'])
+  })
+
+  test('a named level and Auto off stay outside Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', 'none')
+    await c.typed('low effort: fix the typo in the README')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.at('notice', 0)
+    await c.done('notice')
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await c.typed('and the other typo')
+    await c.at('t2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['low', 'low', 'high'])
   })
 })
 
