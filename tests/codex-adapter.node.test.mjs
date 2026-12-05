@@ -260,6 +260,12 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   assert.equal(sent(held, {}, undefined).held, true)
   assert.equal(sent(held, { effort: 'max' }, 'jev').held, undefined)
   assert.equal((await decide(inputFor(ctx(sent(opened, { effort: 'low' }, 'manual')), 'go', min, true), jev('high'))).by, 'jev')
+  // Records the code before EFR-15 wrote over a resume: later lines at the same level by the app or a rule leave the
+  // person's level theirs (named, or held when picked by hand).
+  const oldResumed = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ applied: 'low', by: 'named', turn: 't1' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't2' }), line({ applied: 'low', by: 'rule', turn: 't2' }), line({ decided: null, by: 'none', auto: false, turn: 't3' }), line({ applied: 'low', by: 'app', turn: 't3' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't4' }), line({ applied: 'low', by: 'rule', turn: 't4' })].join('\n')
+  assert.equal(resumedFrom(atLow, oldResumed).by, 'named')
+  const oldHand = [line({ applied: 'low', by: 'manual', turn: 't1' }), line({ applied: 'low', by: 'app', turn: 't2' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't3' }), line({ applied: 'low', by: 'rule', turn: 't3' })].join('\n')
+  assert.deepEqual(['by', 'held'].map(k => resumedFrom(atLow, oldHand)[k]), ['manual', true])
   // A judge's choice of the same level is the judge's, as on the thread (sent).
   assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).

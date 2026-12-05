@@ -70,8 +70,10 @@ export function resumedFrom(t: WindowThread, log: string): WindowThread {
       // With no applied entry yet (the turns before were never answered), the last entry that set that level says who.
       const before = ran ? (ran.level === level ? ran : undefined) : setBy.get(level)
       const next = e.applied !== undefined && e.reverted && before ? before : { level, by: e.by }
-      // A go-ahead or thanks that kept a named level, written as rule before EFR-15, leaves it named.
-      last = next.by === 'rule' && last?.by === 'named' && last.level === level ? last : next
+      // A line at the same level by a rule or the app (a go-ahead or thanks that kept it, written before EFR-15, or a
+      // resume before EFR-15 that took it back as the app's) leaves a level the person named or picked by hand theirs.
+      const theirs = (last?.by === 'named' || last?.by === 'manual') && last.level === level
+      last = theirs && (next.by === 'rule' || next.by === 'app') ? last : next
       if (e.applied !== undefined) ran = last
       setBy.set(level, last)
     } catch {

@@ -441,7 +441,7 @@ async function raiseToMin($: EngineInterface, model: string, appEffort: unknown)
   const last = await read($, pick)
   const at = EFFORTS.indexOf((last?.effort ?? appEffort) as Effort)
   const floor = await raisedMin($)
-  if (skillHold || at < 0 || at >= EFFORTS.indexOf(floor) || (last && !AUTO_BY.includes(last.by))) return
+  if (heldThisTurn || at < 0 || at >= EFFORTS.indexOf(floor) || (last && !AUTO_BY.includes(last.by))) return
   if (!(await read($, isAuto)) || keyOf(model) === 'haiku' || !cacheSafe(model)) return
   await choose($, { ...(last ?? { model: await sessionModel($) }), effort: floor, why: 'your Min', by: 'rule' })
   await recordPick($, floor, 'rule')
@@ -4480,8 +4480,9 @@ Saved to ${out}.md and .json` }
       const to = MODELS.find(m => m.key === routed)!.id
       const picked = await read($, pick)
       // A later request carries the app's own level, which a break makes go out: never under the Min (EFR-15), unless a
-      // skill's own level holds the turn or the pick is a level named (or picked by hand) outside the Min.
-      const own = !skillHold && (!picked || AUTO_BY.includes(picked.by)) && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
+      // skill's own level was loaded this turn (the app's level reads the skill's until the turn ends, also after a later
+      // skill without one) or the pick is a level named (or picked by hand) outside the Min.
+      const own = !heldThisTurn && (!picked || AUTO_BY.includes(picked.by)) && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
       const effort = e.index === 0 ? (picked?.effort ?? e.effort) : own
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.

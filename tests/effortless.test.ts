@@ -2208,7 +2208,8 @@ describe('Min (EFR-15)', () => {
     on('skill.prompt', (_$, e) => ({ text: e.text }))
     on('tool.call', async (_$, e) => {
       // A skill whose own file sets high: the app sends high for the rest of the turn, and that stays outside the Min.
-      if (e.tool === 'Skill') await $.skill.prompt({ skill: 'probe-high', text: 'the skill', frontmatter: { effort: 'high' }, source: 'plugin' } as never)
+      const skill = String((e as { skill?: string }).skill)
+      if (e.tool === 'Skill') await $.skill.prompt({ skill, text: 'the skill', frontmatter: skill === 'probe-high' ? { effort: 'high' } : {}, source: 'plugin' } as never)
       return { result: 'ok', isError: false } as never
     })
     await c.typed('rename the helper and update its callers')
@@ -2217,13 +2218,16 @@ describe('Min (EFR-15)', () => {
     await c.at('t1', 1)
     await $.tool.call({ tool: 'Skill', skill: 'probe-high' } as never)
     await c.at('t1', 2)
+    // A later skill without its own effort: the app still sends the first skill's level, and it stays outside the Min.
+    await $.tool.call({ tool: 'Skill', skill: 'plain' } as never)
+    await c.at('t1', 3)
     await c.done('t1')
     // A level named mid-turn stays outside the Min too.
     await c.typed('rename the other helper too')
     await c.at('t2', 0)
     await $.prompt.submit({ text: 'low effort please', wait: false, origin: { kind: 'composer' }, turnId: 't2' } as never)
     await c.at('t2', 1)
-    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['max', 'max', 'high', 'max', 'high'].map(e => `claude-sonnet-5-5 ${e}`))
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['max', 'max', 'high', 'high', 'max', 'high'].map(e => `claude-sonnet-5-5 ${e}`))
   })
 
   test('save mode caps how far Min raises', { options: { effortFloor: 'high' } } as never, async ($, on) => {
