@@ -291,13 +291,16 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'])).by, 'named')
   const namedOverApp = [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'medium', by: 'named', auto: false, turn: 't2' })].join('\n')
   assert.deepEqual(turnPlan(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'])), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
-  // One Codex started (its turn_context written: a hook stops a turn after it, as measured in EFR-12), or any without
-  // a rollout to tell, counts as before.
-  assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'], ['t2', 'low'])).by, 'jev')
-  assert.equal(resumedFrom(atLow, sameLow).by, 'jev')
-  assert.equal(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'], ['t2', 'medium'])).by, 'named')
-  // A judge's choice of the same level is the judge's, as on the thread (sent).
-  assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
+  // Also when Codex wrote its turn_context (real Codex does for a turn a hook stops, as measured in EFR-12), or with no
+  // rollout to tell: a turn the model never answered (no applied level) at the level in use leaves who chose it.
+  assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'], ['t2', 'low'])).by, 'named')
+  assert.equal(resumedFrom(atLow, sameLow).by, 'named')
+  assert.equal(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'], ['t2', 'medium'])).by, 'app')
+  // One at another level took (the thread came back at it): its chooser, as for a judge's max the model never answered.
+  const atMax = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'max' }, list, 'medium')
+  assert.equal(resumedFrom(atMax, [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'max', by: 'jev', auto: true, turn: 't2' })].join('\n'), started(['t1', 'medium'], ['t2', 'max'])).by, 'jev')
+  // A judge's choice of the same level is the judge's once the model answered (an applied level), as on the thread.
+  assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' }), line({ applied: 'low', by: 'jev', turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
   for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
     const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)

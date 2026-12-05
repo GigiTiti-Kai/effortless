@@ -259,10 +259,11 @@ while (true) {
     // Not written yet.
   }
   const seen = turn ? turnEffort(text, turn.id, defaultFor(list, ranWith.model)) : undefined
-  if (!turn || (seen === undefined && text && !turn.ran)) {
-    // Nothing was sent, or Codex never took this turn's level (no turn_context and no answer: a hook stopped the turn
-    // first; resumedFrom reads the record so too): the thread, a pick and an Auto off restore are as they were, unless
-    // another client changed the level meanwhile (that pick is the latest; only the message is taken back).
+  if (!turn || (!turn.ran && (seen === undefined ? text !== '' : seen === before.effort))) {
+    // Nothing was sent, or the model never answered and the turn left the level as it was (no turn_context, or one at
+    // the level in use before it: a hook stopped the turn; resumedFrom reads the record so too): the thread, who chose
+    // its level, a pick and an Auto off restore are as they were, unless another client changed the level meanwhile
+    // (that pick is the latest; only the message is taken back).
     if (changed) {
       t = { ...t, messages: before.messages }
     } else {
