@@ -2369,6 +2369,9 @@ let firstDrawLogged = false
 let drawsTimed = 0
 let lastRenderError = ''
 let sessionStarted = 0
+// The settings saved in the store (savedSettings) are in config: session.start reads them, or the first request of a
+// load that comes before it has (see turn.step).
+let savedLoaded = false
 // When the app's SessionStart came and what it said, for /effortless debug: a cold band that shows late is either a
 // late signal or a redraw the app did not take.
 let classicStart: { at: number; said: string } | null = null
@@ -3861,6 +3864,7 @@ export const register: Register = (on, options) => {
   firstDrawLogged = false
   drawsTimed = 0
   config = readConfig(options)
+  savedLoaded = false
   applyTheme()
   pluginOptions = options
   on('session.compact', async ($, e, next) => {
@@ -3911,6 +3915,7 @@ export const register: Register = (on, options) => {
       config = readConfig({ ...pluginOptions, ...kept })
       applyTheme()
     }
+    savedLoaded = true
     keyFromFile = kff === true
     await Promise.all([
       typeof storedAuto === 'boolean' ? update($, isAuto, () => storedAuto) : null,
@@ -4373,11 +4378,13 @@ Saved to ${out}.md and .json` }
       }
     }
     if (e.agentId === undefined && e.index === 0) {
-      // The first request can come before session.start has read the saved settings (measured on 2.1.330): read them as
-      // it does, so a Min or Max saved in the panel holds for this turn too (lastApplied, dropCarriedMax, sentOn).
-      if (!sessionStarted) {
+      // The first request can come before session.start has read the saved settings (measured on 2.1.330), or while it
+      // is still reading them: read them as it does, so a Min or Max saved in the panel holds for this turn too
+      // (lastApplied, dropCarriedMax, sentOn).
+      if (!savedLoaded) {
         const kept = await $.store.get('savedSettings').catch(() => null)
         if (kept && typeof kept === 'object' && Object.keys(kept).length) config = readConfig({ ...pluginOptions, ...kept })
+        savedLoaded = true
       }
       if (mayReopen) {
         mayReopen = false

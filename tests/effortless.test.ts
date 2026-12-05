@@ -378,11 +378,21 @@ describe('auto', () => {
   // EFR-11, measured on 2.1.330: a chat reopened in a new process (`claude --resume` after its process died mid-turn)
   // starts with the app's "Continue from where you left off.", which nobody typed. The new load had no pick, so the
   // whole turn went out at the app's effort (medium) instead of the level the chat was on.
-  // `stored`: what the store holds from an earlier process (the new one has not read it yet).
-  const reopened = (on: On, last: object | null, stored: Record<string, unknown> = {}, model?: string) => {
+  // `stored`: what the store holds from an earlier process (the new one has not read it yet). `hold`: the first read of
+  // the saved settings (session.start's) waits for release(), as a slow store does.
+  const reopened = (on: On, last: object | null, stored: Record<string, unknown> = {}, model?: string, hold = false) => {
     engine(on, { HOME: '/h' }, model, undefined, false)
     const store = new Map(Object.entries(stored))
-    on('store.get', (_$, e) => ({ value: store.get(e.key) ?? null }) as never)
+    let release = () => {}
+    let held = hold ? new Promise<void>(r => (release = r)) : null
+    on('store.get', async (_$, e) => {
+      if (e.key === 'savedSettings' && held) {
+        const wait = held
+        held = null
+        await wait
+      }
+      return { value: store.get(e.key) ?? null } as never
+    })
     on('store.set', (_$, e) => {
       store.set(e.key, e.value)
       return { value: undefined } as never
@@ -398,7 +408,7 @@ describe('auto', () => {
       if (e.path === '/h/.claude/effortless-applied-sess-r.json') written.push(e.text)
       return { value: undefined } as never
     })
-    return { sent: recordSteps(on), applied: () => written.map(w => JSON.parse(w)) }
+    return { sent: recordSteps(on), applied: () => written.map(w => JSON.parse(w)), release: () => release() }
   }
   const LAST_MAX = { session_id: 'sess-r', effort: 'max', auto: true, by: 'jev', at: 1 }
 
@@ -480,6 +490,29 @@ describe('auto', () => {
     await step($, 'medium')
     expect(sent[0].effort).toBe('max')
   })
+
+  test("a chat reopened in a new process on Opus: a Min of max saved in the settings panel holds while session.start is still reading it", async ($, on) => {
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', true)
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a chat reopened in a new process on Fable 5.2: a Min of max saved in the settings panel holds while session.start is still reading it", async ($, on) => {
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2', true)
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
 
   test("a chat reopened in a new process on Fable 5.2: a Min of max saved in the settings panel keeps the judge's max before session.start", async ($, on) => {
     const { sent } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')
