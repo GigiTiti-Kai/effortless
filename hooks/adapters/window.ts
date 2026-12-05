@@ -74,8 +74,22 @@ export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>, fl
   const carry = override(t, { effort })
   const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
   if (by) return { carry, by }
-  const drop = t.effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && floor !== 'max' ? override(t, { effort: 'xhigh' }) : {}
+  const drop = dropMax(t, floor)
   return drop.effort ? { carry: drop, by: 'rule' } : { carry: {} }
+}
+
+/**
+ * Where a judge's max goes when no judge chose it again (EFR-13 案C): xhigh, or, on a model that does not offer xhigh,
+ * the highest level below max it offers; never under the Min (floor), so a Min of max keeps it. Nothing for any other
+ * level, or when no such level is offered.
+ */
+function dropMax(t: WindowThread, floor: Effort): { effort?: Effort } {
+  if (t.effort !== 'max' || (t.by !== 'jev' && t.by !== 'haiku')) return {}
+  for (const effort of EFFORTS.slice(EFFORTS.indexOf(floor), EFFORTS.indexOf('max')).reverse()) {
+    const o = override(t, { effort })
+    if (o.effort) return o
+  }
+  return {}
 }
 
 /**
@@ -95,6 +109,15 @@ export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel |
  */
 export function restore(t: WindowThread): { effort?: string } {
   return t.base && t.effort !== t.base && t.levels[t.model]?.includes(t.base) ? { effort: t.base } : {}
+}
+
+/**
+ * Who chose the level after Auto off (restore): the app, when its base is in use; when the base could not be sent (none,
+ * or one the model does not list), the level stays with whoever chose it, so a judge's max is still lowered once Auto
+ * is back on (EFR-13 案C).
+ */
+export function restoredBy(t: WindowThread, carry: { effort?: string }): AppliedEvent['by'] | undefined {
+  return carry.effort || t.effort === t.base ? 'app' : undefined
 }
 
 /** The window client's own commands. /effort <level> is the person's pick: it wins over the judge (decision 3). */

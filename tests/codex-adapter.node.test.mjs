@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide, jevRequest } from '../hooks/judge-core.ts'
 
 const list = {
@@ -160,6 +160,11 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' })).by, 'app')
   // A judge's max for a turn Codex refused never applied: the thread's max is not the judge's.
   assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true })).by, 'app')
+  // A later level that did not take (reverted: the turn ran at the max in use) leaves the max the judge's.
+  const reverted = [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'jev', turn: 't1' }), line({ decided: 'high', by: 'jev', auto: true, turn: 't2' }), line({ applied: 'max', by: 'app', reverted: true, turn: 't2' })].join('\n')
+  assert.equal(resumedFrom(resumed, reverted).by, 'jev')
+  // One that ran at another level than the one in use before is the app's.
+  assert.equal(resumedFrom(resumed, [line({ applied: 'high', by: 'jev', turn: 't1' }), line({ applied: 'max', by: 'app', reverted: true, turn: 't2' })].join('\n')).by, 'app')
 })
 
 test("a judged level the model does not offer, after a judged max: xhigh goes, by rule (EFR-13 案C); a manual max stays", async () => {
@@ -170,6 +175,39 @@ test("a judged level the model does not offer, after a judged max: xhigh goes, b
   assert.deepEqual(turnPlan(judged, d, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
   assert.deepEqual(turnPlan(noMedium(sent(opened, { effort: 'max' }, 'manual')), d, settings.floor), { carry: {} })
   assert.deepEqual(turnPlan(judged, d, 'max'), { carry: {} })
+})
+
+test("a judged max on a model without xhigh: no answer or a go sends the highest level below max it offers, never under Min (EFR-13 案C)", async () => {
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const noXhigh = (t) => ({ ...t, levels: { ...t.levels, 'gpt-6.2-sol': ['low', 'medium', 'high', 'max'] } })
+  const judged = noXhigh(sent(opened, { effort: 'max' }, 'jev'))
+  const none = await decide(inputFor(judged, 'now migrate the refunds table', settings, true), down)
+  assert.deepEqual(turnPlan(judged, none, settings.floor), { carry: { effort: 'high' }, by: 'rule' })
+  const go = await decide(inputFor(remember(judged, 'assistant', 'Fixed. Next I will run the tests.'), 'go', settings, true), down)
+  assert.deepEqual(turnPlan(judged, go, settings.floor), { carry: { effort: 'high' }, by: 'rule' })
+  // A Min above what is offered below max: the max stays (Min first, as with a Min of max).
+  assert.deepEqual(turnPlan(judged, none, 'xhigh'), { carry: {} })
+  assert.deepEqual(turnPlan(judged, none, 'max'), { carry: {} })
+})
+
+test("Auto off when the base cannot be sent: the level keeps its chooser, so a judge's max is lowered once Auto is on (EFR-13 案C)", async () => {
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const judged = sent(opened, { effort: 'max' }, 'jev')
+  // The base sent: the app's. A base of max (in use already): the app's too, and kept after Auto is on.
+  assert.deepEqual([restore(judged), restoredBy(judged, restore(judged))], [{ effort: 'medium' }, 'app'])
+  const baseMax = { ...judged, base: 'max' }
+  assert.equal(restoredBy(baseMax, restore(baseMax)), 'app')
+  // No base, or one the model does not list: nothing is sent and the level stays the judge's.
+  for (const t of [{ ...judged, base: null }, { ...judged, base: 'minimal' }]) {
+    const carry = restore(t)
+    const off = sent(t, carry, restoredBy(t, carry))
+    assert.deepEqual([carry, off.effort, off.by], [{}, 'max', 'jev'])
+    const none = await decide(inputFor(off, 'now migrate the refunds table', settings, true), down)
+    assert.deepEqual(turnPlan(off, none, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
+  }
+  const afterBaseMax = sent(baseMax, restore(baseMax), restoredBy(baseMax, restore(baseMax)))
+  const none = await decide(inputFor(afterBaseMax, 'now migrate the refunds table', settings, true), down)
+  assert.deepEqual(turnPlan(afterBaseMax, none, settings.floor), { carry: {} })
 })
 
 test("ranAt: a level the harness ran other than the one sent is the app's, unless it is a judge's level from before (a refused set)", () => {

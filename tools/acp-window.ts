@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 
 import { EFFORT_OPTION, levelFor, sessionFrom, synced } from '../hooks/adapters/acp.ts'
 import type { ConfigOption } from '../hooks/adapters/acp.ts'
-import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -193,7 +193,7 @@ while (true) {
     picked = undefined
   } else if (restoring) {
     carry = restore(t)
-    by = 'app'
+    by = restoredBy(t, carry)
     restoring = false
   } else if (auto && judgeable(t)) {
     const d = await decide(inputFor(t, typed, settings, auto, turn), ports)

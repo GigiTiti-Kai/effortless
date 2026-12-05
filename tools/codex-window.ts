@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 
 import { defaultFor, resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -221,7 +221,7 @@ while (true) {
     picked = undefined
   } else if (restoring) {
     carry = restore(t)
-    by = 'app'
+    by = restoredBy(t, carry)
     restoring = false
   } else if (auto && judgeable(t)) {
     const d = await decide(inputFor(t, typed, settings, auto), ports)

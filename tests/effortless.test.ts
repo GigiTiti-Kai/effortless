@@ -539,6 +539,54 @@ describe('auto', () => {
     expect(sent[0].effort).toBe('max')
   })
 
+  test("a chat reopened in a new process on Opus: when no read of the saved settings succeeds before the first request, the judge's max is not lowered (Min unknown)", async ($, on) => {
+    // Reads: 1 session.start's (held), 2 the first request's and 3 lastApplied's (both fail).
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', { hold: true, failAt: [2, 3] })
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a chat reopened in a new process on Fable 5.2: when no read of the saved settings succeeds before the first request, the judge's max is not lowered (Min unknown)", async ($, on) => {
+    // Reads: 1 session.start's (held), 2 the first request's and 3 lastApplied's (both fail).
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2', { hold: true, failAt: [2, 3] })
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a message typed while session.start is still reading the saved settings is judged within them: a Min of max", async ($, on) => {
+    const { sent, release } = reopened(on, null, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', { hold: true })
+    mock.clock(on)
+    judgeSays(on, '{"model":"opus","effort":"medium","why":"x"}')
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'rename the helper in utils', wait: false, origin: { kind: 'composer' } } as never)
+    await step($, 'medium')
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a message typed while session.start is still reading the saved settings is judged within them: a Max of high", async ($, on) => {
+    const { sent, release } = reopened(on, null, { savedSettings: { effortCeiling: 'high' } }, 'claude-opus-5-5', { hold: true })
+    mock.clock(on)
+    judgeSays(on, '{"model":"opus","effort":"max","why":"x"}')
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'rename the helper in utils', wait: false, origin: { kind: 'composer' } } as never)
+    await step($, 'medium')
+    release()
+    await starting
+    expect(sent[0].effort).toBe('high')
+  })
+
   test("a chat reopened in a new process: when session.start's read of the saved settings fails, the first request reads them, and a Min of max holds", async ($, on) => {
     const { sent } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, undefined, { failAt: [1] })
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
@@ -1881,6 +1929,14 @@ describe('max (EFR-13 案C and 案D)', () => {
     await c.at('notice2', 0)
     expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'xhigh', 'xhigh', 'max', 'max'])
     expect(c.asked.length).toBe(1)
+  })
+
+  test("a fallback to Fable 5.2 in the middle of a turn at a judge's max: that request goes as xhigh, the Opus one at max", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.at('t1', 1, 'claude-fable-5-2')
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max', 'claude-fable-5-2 xhigh'])
   })
 
   test("a judged max whose turn sent no request does not mark the next turn as judged: a notice after it runs at xhigh", async ($, on) => {

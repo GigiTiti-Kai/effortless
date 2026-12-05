@@ -420,7 +420,7 @@ async function dropCarriedMax($: EngineInterface, modelId: string) {
   const last = await read($, pick)
   if (!last || last.effort !== 'max' || (last.by !== 'jev' && last.by !== 'haiku')) return
   if (!(await read($, isAuto)) || keyOf(modelId) === 'haiku' || !cacheSafe(modelId)) return
-  const kept = bounded('xhigh', config.floor, config.ceiling)
+  const kept = bounded('xhigh', lowerFloor(), config.ceiling)
   if (kept === 'max') return
   await choose($, { ...last, effort: kept, why: 'max is not carried on', by: 'rule' })
   await recordPick($, kept, 'rule')
@@ -675,6 +675,8 @@ export function readConfig(options: unknown): JudgeConfig {
 
 /** The settings a decision reads, as they are now. */
 async function judgeSettings($: EngineInterface): Promise<JudgeSettings> {
+  // A message typed before session.start has read the saved settings is judged within them too (EFR-14).
+  if (!savedLoaded) await loadSaved($)
   const saving = (await read($, saveUntil)) !== null
   const withModel = config.modelAuto === 'on' || (await read($, isAutoModel))
   return { judge: config.judge, bias: config.bias, floor: config.floor, ceiling: config.ceiling, saving, withModel }
@@ -2375,6 +2377,11 @@ let sessionStarted = 0
 let savedLoaded = false
 // What session.start's read of the saved settings gives when it fails (not the same as nothing saved).
 const UNREAD = Symbol('unread')
+/**
+ * The Min a judge's max is lowered against (dropCarriedMax, sentOn). Until the saved settings are read, a Min of max
+ * saved there is not known: nothing is lowered then, as before EFR-13, rather than going below it (EFR-14).
+ */
+const lowerFloor = (): Effort => (savedLoaded ? config.floor : 'max')
 /** Reads the saved settings into config, as session.start does. A failed read changes nothing (savedLoaded stays false). */
 async function loadSaved($: EngineInterface) {
   let kept: unknown
@@ -4442,7 +4449,7 @@ Saved to ${out}.md and .json` }
     if (e.agentId !== undefined && config.helpers === 'on' && typeof e.effort === 'string' && keyOf(e.model) !== 'haiku') {
       // The judge picked it before the subagent's model was known: sentOn reads the model it goes to.
       const picked = await helperEffortOf($, e.agentId)
-      const effort = picked && sentOn(e.model, picked, true, config.floor)
+      const effort = picked && sentOn(e.model, picked, true, lowerFloor())
       if (effort) {
         if (e.index === 0) void proof($, `helper ${e.agentId} request 0 (${e.model}): effort ${e.effort} -> ${effort}`)
         const result = yield* send({ ...e, effort })
@@ -4463,14 +4470,14 @@ Saved to ${out}.md and .json` }
     if (e.agentId !== undefined) {
       if (p.by === 'manual' || config.helpers !== 'on') return yield* send(e)
       const floor = helperFloor(config.floor, config.ceiling)
-      const effort = sentOn(e.model, EFFORTS.indexOf(p.effort) < EFFORTS.indexOf(floor) ? floor : p.effort, p.by === 'jev' || p.by === 'haiku', config.floor)
+      const effort = sentOn(e.model, EFFORTS.indexOf(p.effort) < EFFORTS.indexOf(floor) ? floor : p.effort, p.by === 'jev' || p.by === 'haiku', lowerFloor())
       if (e.index === 0) void proof($, `subagent ${e.agentId} (${e.model}): effort ${e.effort ?? 'none'} -> ${effort}, the turn's`)
       return yield* send({ ...e, effort })
     }
     // Every request carries the pick: the first of a turn and the first after a break take it, the others keep the level
     // in force and ignore it (see sentNow). A pick equal to the app's own effort needs no rewrite at all. A judge's max
     // goes to Fable 5.2 as xhigh (sentOn), whichever way the pick got there.
-    const out = sentOn(e.model, p.effort, p.by === 'jev' || p.by === 'haiku', config.floor)
+    const out = sentOn(e.model, p.effort, p.by === 'jev' || p.by === 'haiku', lowerFloor())
     const result = yield* send(out !== e.effort ? { ...e, effort: out } : e, p.by)
     // Only requests Auto steered count, at the effort that went out.
     if (p.by !== 'manual' && result.usage && sentNow) {
