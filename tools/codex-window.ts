@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 
 import { defaultFor, resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -270,7 +270,7 @@ while (true) {
     if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turnId))
     // What ran is the level in use: a level that did not take is sent again when it is picked again. A level another
     // client set during the turn is newer than what the turn ran at, and stays.
-    if (!changed && seen !== t.effort) t = { ...t, effort: seen, by: 'app' }
+    if (!changed) t = ranAt(t, before, seen)
   }
 }
 quitting = true

@@ -65,18 +65,28 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
 
 /**
  * What to send and who chose it. A level the model does not offer changes nothing and names nobody. A judge's max goes
- * to Fable 5.2 as xhigh unless the person's Min (floor) is max (sentOn, EFR-13 案D). With no judge's answer the level
- * in use stays, but not a judge's max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max.
+ * to Fable 5.2 as xhigh unless the person's Min (floor) is max (sentOn, EFR-13 案D). When no level of this message's
+ * goes out (no judge answered, or the model does not offer the one judged), the level in use stays, but not a judge's
+ * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max.
  */
 export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
-  if (!chooser(d)) {
-    const drop = t.effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && floor !== 'max' ? override(t, { effort: 'xhigh' }) : {}
-    return drop.effort ? { carry: drop, by: 'rule' } : { carry: {} }
-  }
   const effort = d.effort && sentOn(t.model, d.effort, d.by === 'jev' || d.by === 'haiku', floor)
   const carry = override(t, { effort })
-  const by = carry.effort || effort === t.effort ? chooser(d) : undefined
-  return by ? { carry, by } : { carry }
+  const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
+  if (by) return { carry, by }
+  const drop = t.effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && floor !== 'max' ? override(t, { effort: 'xhigh' }) : {}
+  return drop.effort ? { carry: drop, by: 'rule' } : { carry: {} }
+}
+
+/**
+ * The thread after the harness said what level the turn ran at. A level other than the one sent is what runs now, the
+ * app's; but when it is the level in use before the turn (the harness refused the set) and a judge chose that one, it
+ * stays the judge's, so its max is lowered again on the next message (EFR-13 案C).
+ */
+export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel | null): WindowThread {
+  if (ran === t.effort) return t
+  const judged = ran === before.effort && (before.by === 'jev' || before.by === 'haiku')
+  return { ...t, effort: ran, by: judged ? before.by : 'app' }
 }
 
 /**

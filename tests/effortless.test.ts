@@ -475,6 +475,20 @@ describe('auto', () => {
     expect(sent[0].effort).toBe('high')
   })
 
+  test("a chat reopened in a new process: a Min of max saved in the settings panel keeps a judge's max before session.start", async ($, on) => {
+    const { sent } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } })
+    await step($, 'medium')
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a chat reopened in a new process on Fable 5.2: a Min of max saved in the settings panel keeps the judge's max before session.start", async ($, on) => {
+    const { sent } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    expect(sent[0].effort).toBe('max')
+  })
+
   test('a chat reopened in a new process: a named level runs past Max', { options: { effortCeiling: 'medium' } } as never, async ($, on) => {
     const { sent } = reopened(on, { ...LAST_MAX, by: 'named', auto: false })
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)

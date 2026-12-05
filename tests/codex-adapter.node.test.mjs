@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide, jevRequest } from '../hooks/judge-core.ts'
 
 const list = {
@@ -160,6 +160,26 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' })).by, 'app')
   // A judge's max for a turn Codex refused never applied: the thread's max is not the judge's.
   assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true })).by, 'app')
+})
+
+test("a judged level the model does not offer, after a judged max: xhigh goes, by rule (EFR-13 案C); a manual max stays", async () => {
+  const noMedium = (t) => ({ ...t, levels: { ...t.levels, 'gpt-6.2-sol': ['low', 'high', 'xhigh', 'max'] } })
+  const judged = noMedium(sent(opened, { effort: 'max' }, 'jev'))
+  const d = await decide(inputFor(judged, 'rename the helper in utils', settings, true), jev('medium'))
+  assert.deepEqual([d.by, d.effort], ['jev', 'medium'])
+  assert.deepEqual(turnPlan(judged, d, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
+  assert.deepEqual(turnPlan(noMedium(sent(opened, { effort: 'max' }, 'manual')), d, settings.floor), { carry: {} })
+  assert.deepEqual(turnPlan(judged, d, 'max'), { carry: {} })
+})
+
+test("ranAt: a level the harness ran other than the one sent is the app's, unless it is a judge's level from before (a refused set)", () => {
+  const judgedMax = sent(opened, { effort: 'max' }, 'jev')
+  const toXhigh = sent(judgedMax, { effort: 'xhigh' }, 'rule')
+  assert.deepEqual([ranAt(toXhigh, judgedMax, 'max').effort, ranAt(toXhigh, judgedMax, 'max').by], ['max', 'jev'])
+  assert.equal(ranAt(toXhigh, judgedMax, 'xhigh'), toXhigh)
+  assert.equal(ranAt(toXhigh, judgedMax, 'high').by, 'app')
+  const manualMax = sent(opened, { effort: 'max' }, 'manual')
+  assert.equal(ranAt(sent(manualMax, { effort: 'low' }, 'jev'), manualMax, 'max').by, 'app')
 })
 
 test('Jev down: Haiku stands in; both down: the level is kept and the input still goes', async () => {

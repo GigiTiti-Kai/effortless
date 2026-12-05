@@ -4373,6 +4373,12 @@ Saved to ${out}.md and .json` }
       }
     }
     if (e.agentId === undefined && e.index === 0) {
+      // The first request can come before session.start has read the saved settings (measured on 2.1.330): read them as
+      // it does, so a Min or Max saved in the panel holds for this turn too (lastApplied, dropCarriedMax, sentOn).
+      if (!sessionStarted) {
+        const kept = await $.store.get('savedSettings').catch(() => null)
+        if (kept && typeof kept === 'object' && Object.keys(kept).length) config = readConfig({ ...pluginOptions, ...kept })
+      }
       if (mayReopen) {
         mayReopen = false
         const last = (await read($, pick)) || !(await read($, isAuto)) ? null : await lastApplied($).catch(() => null)
