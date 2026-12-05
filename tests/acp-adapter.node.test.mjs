@@ -34,6 +34,18 @@ test('Hermes: a judged max is sent; a level outside the core (ultra, none, defau
   for (const level of ['ultra', 'none', 'default']) assert.equal(judgeable(sessionFrom('hermes', 's', hermes(level))), false)
 })
 
+test("Hermes on Fable 5.2: a judged max goes as xhigh; a named max or a Min of max goes as max (EFR-13 案D)", async () => {
+  const fable = hermes('high').map(o => (o.id === 'model' ? { ...o, currentValue: 'anthropic:claude-fable-5-2' } : o))
+  const t = sessionFrom('hermes', 's', fable)
+  const plan = async (typed, s = settings) => {
+    const d = await decide(inputFor(t, typed, s, true), jev('max'))
+    return turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, s.floor)
+  }
+  assert.deepEqual(await plan('audit the payment code on your own'), { carry: { effort: 'xhigh' }, by: 'jev' })
+  assert.deepEqual(await plan('max effort: audit the payment code'), { carry: { effort: 'max' }, by: 'named' })
+  assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }), { carry: { effort: 'max' }, by: 'jev' })
+})
+
 test("a judged max on an agent with no max goes as its highest level, xhigh (the owner's decision, EFR-12)", async () => {
   for (const [harness, options] of [['grok', grok], ['agy', agy]]) {
     const t = sessionFrom(harness, 's', options)

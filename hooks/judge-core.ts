@@ -239,12 +239,13 @@ export function jevFloor(effort: Effort, current: Effort | undefined, continuesW
 }
 
 /**
- * A level a judge picked, as it goes out on a model: on Fable 5.2 a judge's max runs at xhigh, and max runs there only
- * when the person names it (EFR-13 案D: Anthropic keeps Fable 5.2's max for rare work). Auto runs on Fable 5.2 alone
- * (register.tsx cacheSafe), and the window clients tell the core opus.
+ * The level a request goes out at on the model it goes to: on Fable 5.2 a max a judge picked (Jev, or Haiku standing
+ * in) goes as xhigh; a max the person named or set as their Min stays (EFR-13 案D: Anthropic keeps Fable 5.2's max for
+ * rare work). Applied where a level is sent, so a pick moved to Fable (a model switch, a reopened chat, a subagent) is
+ * caught too, and a request routed off Fable keeps its max.
  */
-export function judgedOn(model: ModelKey | undefined, effort: Effort): Effort {
-  return model === 'fable' && effort === 'max' ? 'xhigh' : effort
+export function sentOn(modelId: string, effort: Effort, judged: boolean, floor: Effort): Effort {
+  return effort === 'max' && judged && floor !== 'max' && /fable-5-2/.test(modelId) ? 'xhigh' : effort
 }
 
 /** The verdict's effort leaned by the person's effortBias, never below the floor Jev's Nouls set. */
@@ -443,17 +444,12 @@ export async function askJudges(message: string, current: Pick | null, context: 
   return { ...haiku, warn: jev.warn, fellBack: jev.fellBack, ms: ports.now() - start }
 }
 
-/**
- * A verdict's level after the person's lean, the model (judgedOn: after the lean, which could tip an unsure xhigh to
- * max), Min, Max and save mode, and the reason shown for it. A Min of max still wins: the person set it.
- */
-export function settle(verdict: Pick, bias: number, floor: Effort, ceiling: Effort, saving: boolean, model?: ModelKey) {
+/** A verdict's level after the person's lean, Min, Max and save mode, and the reason shown for it. */
+export function settle(verdict: Pick, bias: number, floor: Effort, ceiling: Effort, saving: boolean) {
   const leaned = leanedVerdict(verdict, bias)
-  const onModel = judgedOn(model, leaned)
-  const inRange = bounded(onModel, floor, ceiling)
+  const inRange = bounded(leaned, floor, ceiling)
   const effort = capped(inRange, saving)
-  const why =
-    effort !== inRange ? 'save mode' : inRange === verdict.effort ? verdict.why : inRange === onModel && onModel !== leaned ? 'max only when named on Fable' : 'your settings'
+  const why = effort !== inRange ? 'save mode' : inRange !== verdict.effort ? 'your settings' : verdict.why
   return { leaned, inRange, effort, why }
 }
 
@@ -581,7 +577,7 @@ export async function decide(input: DecisionInput, ports: Ports): Promise<Decisi
   const rest = { ...(j.warn ? { warn: j.warn } : {}) }
   const verdict = j.verdict
   if (!verdict) return made(undefined, 'none', '', rest, record)
-  const { leaned, inRange, effort, why } = settle(verdict, s.bias, s.floor, s.ceiling, s.saving, input.current?.model)
+  const { leaned, inRange, effort, why } = settle(verdict, s.bias, s.floor, s.ceiling, s.saving)
   const haiku = verdict.by === 'haiku' ? { haiku: { effort: verdict.effort, ...(verdict.sure !== undefined ? { sure: verdict.sure } : {}) } } : {}
   const by = verdict.by === 'jev' ? 'jev' : 'haiku'
   return made(effort, by, why, { ...rest, verdict, ...(s.withModel ? { model: verdict.model } : {}) }, { ...record, ...haiku, leaned, bounded: inRange, capped: effort })

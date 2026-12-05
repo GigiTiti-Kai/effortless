@@ -379,8 +379,8 @@ describe('auto', () => {
   // starts with the app's "Continue from where you left off.", which nobody typed. The new load had no pick, so the
   // whole turn went out at the app's effort (medium) instead of the level the chat was on.
   // `stored`: what the store holds from an earlier process (the new one has not read it yet).
-  const reopened = (on: On, last: object | null, stored: Record<string, unknown> = {}) => {
-    engine(on, { HOME: '/h' }, undefined, undefined, false)
+  const reopened = (on: On, last: object | null, stored: Record<string, unknown> = {}, model?: string) => {
+    engine(on, { HOME: '/h' }, model, undefined, false)
     const store = new Map(Object.entries(stored))
     on('store.get', (_$, e) => ({ value: store.get(e.key) ?? null }) as never)
     on('store.set', (_$, e) => {
@@ -403,12 +403,31 @@ describe('auto', () => {
   const LAST_MAX = { session_id: 'sess-r', effort: 'max', auto: true, by: 'jev', at: 1 }
 
   test('a chat reopened in a new process: its first turn, nobody typing, goes out at the level the chat was on', async ($, on) => {
-    const { sent, applied } = reopened(on, LAST_MAX)
+    const { sent, applied } = reopened(on, { ...LAST_MAX, effort: 'high' })
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
     await step($, 'medium')
     await step($, 'medium')
-    expect(sent.map(s => s.effort)).toEqual(['max', 'max'])
-    expect(applied().at(-1)).toMatchObject({ effort: 'max', auto: true, by: 'jev' })
+    expect(sent.map(s => s.effort)).toEqual(['high', 'high'])
+    expect(applied().at(-1)).toMatchObject({ effort: 'high', auto: true, by: 'jev' })
+  })
+
+  test("a chat reopened in a new process: a judge's max comes back as xhigh on Fable 5.2 (EFR-13 案C and 案D)", async ($, on) => {
+    const { sent, applied } = reopened(on, LAST_MAX, {}, 'claude-fable-5-2')
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for (const index of [0, 1]) {
+      for await (const _ of $.turn.step({ turnId: 't1', index, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+        // drain
+      }
+    }
+    expect(sent.map(s => s.effort)).toEqual(['xhigh', 'xhigh'])
+    expect(applied().at(-1)).toMatchObject({ effort: 'xhigh', auto: true, by: 'rule' })
+  })
+
+  test("a chat reopened in a new process: a judge's max comes back as xhigh on Opus too", async ($, on) => {
+    const { sent } = reopened(on, LAST_MAX)
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await step($, 'medium')
+    expect(sent[0].effort).toBe('xhigh')
   })
 
   test('a chat reopened in a new process: the same when the continue comes through as a prompt nobody typed', async ($, on) => {
@@ -1676,6 +1695,88 @@ describe('model-aware effort', () => {
       }
     }
     expect(sent.map(s => s.effort)).toEqual(['xhigh', 'max'])
+  })
+})
+
+describe('max (EFR-13 案C and 案D)', () => {
+  /** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
+  const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
+    engine(on, {}, model)
+    mock.clock(on)
+    const asked = judgeSays(on, verdict)
+    const sent = recordSteps(on)
+    on('turn.complete', () => ({ text: '' }) as never)
+    const at = async (turnId: string, index: number, m = model, agentId?: string) => {
+      for await (const _ of $.turn.step({ turnId, index, model: m, effort: 'high', messageCount: 1, ...(agentId ? { agentId } : {}) } as never)) {
+        // drain
+      }
+    }
+    const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
+    return { asked, sent, at, typed, done }
+  }
+
+  test("a turn nobody typed (a notice) does not carry a judge's max on: it runs at xhigh; a named max is carried", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.at('t1', 1)
+    await c.done('t1')
+    // No prompt.submit: the turn a finished subagent's notice starts.
+    await c.at('notice', 0)
+    await c.at('notice', 1)
+    await c.done('notice')
+    await c.typed('max effort: audit the payment code on your own')
+    await c.at('t2', 0)
+    await c.done('t2')
+    await c.at('notice2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'xhigh', 'xhigh', 'max', 'max'])
+    expect(c.asked.length).toBe(1)
+  })
+
+  test("after a switch from Opus to Fable 5.2, the next turn nobody typed does not send the judge's max", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    on('classic.PostModelSwitch', () => ({}) as never)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-fable-5-2' } as never)
+    await c.at('notice', 0, 'claude-fable-5-2')
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max', 'claude-fable-5-2 xhigh'])
+  })
+
+  test("with the cheaper model on, a Fable 5.2 chat's prompt routed to Opus keeps the judge's max", { options: { modelAuto: 'on' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-fable-5-2')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max'])
+  })
+
+  test("with Helpers on, a fork on Fable 5.2 that follows an Opus turn at a judge's max runs at xhigh, the turn at max", { options: { helpers: 'on' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    on('agent.spawn', () => ({ agentId: 'fk', model: 'claude-fable-5-2' }) as never)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await $.agent.spawn({ prompt: 'check the refunds too', description: 'refunds', subagentType: 'fork', fork: true } as never)
+    await c.at('t1', 0, 'claude-fable-5-2', 'fk')
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max', 'claude-fable-5-2 xhigh'])
+    expect(c.asked.length).toBe(1)
+  })
+
+  test('with Helpers on, a Min of max holds for a subagent on Fable 5.2', { options: { helpers: 'on', effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"opus","effort":"high","why":"audit"}')
+    on('agent.spawn', () => ({ agentId: 'h52', model: 'claude-fable-5-2' }) as never)
+    await $.agent.spawn({ prompt: 'audit the refunds', description: 'refunds', subagentType: 'general-purpose' } as never)
+    await c.at('t1', 0, 'claude-fable-5-2', 'h52')
+    expect(c.sent.map(s => s.effort)).toEqual(['max'])
+  })
+
+  test("with Helpers on, a judge's max for a subagent on Fable 5.1 goes out as max: the rule is Fable 5.2's", { options: { helpers: 'on' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    on('agent.spawn', () => ({ agentId: 'h51', model: 'claude-fable-5-1' }) as never)
+    await $.agent.spawn({ prompt: 'audit the refunds', description: 'refunds', subagentType: 'general-purpose' } as never)
+    await c.at('t1', 0, 'claude-fable-5-1', 'h51')
+    expect(c.sent.map(s => s.effort)).toEqual(['max'])
   })
 })
 

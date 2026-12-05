@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { type AppliedEvent, type DecisionEvent, type DecisionInput, decide, type Ports, parseVerdict, scorecard } from '../hooks/judge-core'
+import { type AppliedEvent, type DecisionEvent, type DecisionInput, decide, type Ports, parseVerdict, scorecard, sentOn } from '../hooks/judge-core'
 
 // The judge core on its own: no engine, only fake ports. Jev's replies have the shape TypeSafe sends.
 const jevReply = (choice: string, confidence: number, nouls: { cont?: number; look?: number } = {}) =>
@@ -143,22 +143,21 @@ describe('judge core: max (EFR-13 案C and 案D)', () => {
     expect(picked.effort).toBe('max')
   })
 
-  test("on Fable a judge's max goes out at xhigh, a lean never tips it back up, and a named max or a Min of max still runs at max", async () => {
+  test("sentOn: a judge's max goes to Fable 5.2 as xhigh; a named max, a Min of max, Fable 5.1 and other models keep it", () => {
+    expect(sentOn('claude-fable-5-2', 'max', true, 'low')).toBe('xhigh')
+    expect(sentOn('anthropic:claude-fable-5-2', 'max', true, 'low')).toBe('xhigh')
+    expect(sentOn('claude-fable-5-2', 'max', false, 'low')).toBe('max')
+    expect(sentOn('claude-fable-5-2', 'max', true, 'max')).toBe('max')
+    expect(sentOn('claude-fable-5-1', 'max', true, 'low')).toBe('max')
+    expect(sentOn('claude-opus-5-5', 'max', true, 'low')).toBe('max')
+    expect(sentOn('claude-fable-5-2', 'xhigh', true, 'low')).toBe('xhigh')
+  })
+
+  test('the core decides a max on Fable as on any model and records it: the harness lowers it where it sends', async () => {
     const fable = { current: { model: 'fable' as const, effort: 'high' as const } }
     const jev = await decide(input(fable), ports(ok(jevReply('max', 0.9))).p)
-    expect([jev.by, jev.effort, jev.why, jev.verdict?.effort]).toEqual(['jev', 'xhigh', 'max only when named on Fable', 'max'])
-    // The record keeps Jev's own pick and odds, so the scorecard still counts its max.
-    expect(jev.event.judge).toMatchObject({ jev: { choice: 'max' }, leaned: 'max', bounded: 'xhigh', capped: 'xhigh' })
-    const haiku = await decide(input(fable), ports(undefined, '{"model":"fable","effort":"max","sure":0.9,"why":"audit"}').p)
-    expect([haiku.by, haiku.effort]).toEqual(['haiku', 'xhigh'])
-    const tipped = await decide(input({ ...fable, settings: { ...input().settings, bias: 1 } }), ports(ok(jevReply('xhigh', 0.5))).p)
-    expect([tipped.effort, tipped.why]).toEqual(['xhigh', '50% sure'])
-    const named = await decide(input({ ...fable, typed: 'max effort: audit the payment code' }), ports(ok(jevReply('max', 0.9))).p)
-    expect([named.by, named.effort]).toEqual(['named', 'max'])
-    const minMax = await decide(input({ ...fable, settings: { ...input().settings, floor: 'max' } }), ports(ok(jevReply('max', 0.9))).p)
-    expect([minMax.effort, minMax.why]).toEqual(['max', '90% sure'])
-    // Off Fable a judge's max runs as it is.
-    expect((await decide(input(), ports(ok(jevReply('max', 0.9))).p)).effort).toBe('max')
+    expect([jev.by, jev.effort]).toEqual(['jev', 'max'])
+    expect(jev.event.judge).toMatchObject({ jev: { choice: 'max' }, leaned: 'max', bounded: 'max', capped: 'max' })
   })
 })
 

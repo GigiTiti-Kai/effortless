@@ -9,8 +9,8 @@ import { accent, setLight, setTheme, themedEls, type ThemeName, THEMES, tintHex 
 import { PILL_H, stepsFromTodos, thinkingSvg, THINK_W, withTaskCreated, withTaskUpdated } from './progress'
 import {
   askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, type DecisionEvent, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
-  jevFloor, jevRequest, judgedOn, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
-  parseJevAnswer, parseVerdict, type Ports, ruleEffort, tipped, withAttachments, withCarried,
+  jevFloor, jevRequest, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
+  parseJevAnswer, parseVerdict, type Ports, ruleEffort, sentOn, tipped, withAttachments, withCarried,
 } from './judge-core'
 
 // The judge lives in judge-core.ts; these stay importable from here, as they were.
@@ -4368,6 +4368,16 @@ Saved to ${out}.md and .json` }
         // the last turn (a named one, say). pickPhase leaves Haiku, cache-unsafe models and Auto off alone.
         const at = await pickPhase($, `${phaseNow.name} phase`)
         if (at) void proof($, `turn started with no message: the ${phaseNow.name} phase, ${at}`)
+      } else if (!freshTurn) {
+        // A turn nobody typed keeps the last pick, but not a judge's max: max is never carried on (EFR-13 案C). A Min
+        // of max keeps it (bounded).
+        const last = await read($, pick)
+        const kept = bounded('xhigh', config.floor, config.ceiling)
+        if (last && last.effort === 'max' && (last.by === 'jev' || last.by === 'haiku') && kept !== 'max') {
+          await choose($, { ...last, effort: kept, why: 'max is not carried on', by: 'rule' })
+          if (keyOf(e.model) !== 'haiku') await recordPick($, kept, 'rule')
+          void proof($, `turn started with no message: the judge's max is not carried on, ${kept}`)
+        }
       }
       freshTurn = false
       // A /name whose skill never loaded is not left armed for a later one.
@@ -4392,9 +4402,9 @@ Saved to ${out}.md and .json` }
     }
     // A helper the judge picked an effort for at its spawn runs every request at it. Haiku takes no effort.
     if (e.agentId !== undefined && config.helpers === 'on' && typeof e.effort === 'string' && keyOf(e.model) !== 'haiku') {
-      // The judge picked it before the subagent's model was known: a max goes out at xhigh on Fable 5.2 (judgedOn).
+      // The judge picked it before the subagent's model was known: sentOn reads the model it goes to.
       const picked = await helperEffortOf($, e.agentId)
-      const effort = picked && judgedOn(keyOf(e.model), picked)
+      const effort = picked && sentOn(e.model, picked, true, config.floor)
       if (effort) {
         if (e.index === 0) void proof($, `helper ${e.agentId} request 0 (${e.model}): effort ${e.effort} -> ${effort}`)
         const result = yield* send({ ...e, effort })
@@ -4415,14 +4425,15 @@ Saved to ${out}.md and .json` }
     if (e.agentId !== undefined) {
       if (p.by === 'manual' || config.helpers !== 'on') return yield* send(e)
       const floor = helperFloor(config.floor, config.ceiling)
-      const effort = EFFORTS.indexOf(p.effort) < EFFORTS.indexOf(floor) ? floor : p.effort
+      const effort = sentOn(e.model, EFFORTS.indexOf(p.effort) < EFFORTS.indexOf(floor) ? floor : p.effort, p.by === 'jev' || p.by === 'haiku', config.floor)
       if (e.index === 0) void proof($, `subagent ${e.agentId} (${e.model}): effort ${e.effort ?? 'none'} -> ${effort}, the turn's`)
       return yield* send({ ...e, effort })
     }
     // Every request carries the pick: the first of a turn and the first after a break take it, the others keep the level
-    // in force and ignore it (see sentNow). A pick equal to the app's own effort needs no rewrite at all.
-    const rewrite = p.effort !== e.effort
-    const result = yield* send(rewrite ? { ...e, effort: p.effort } : e, p.by)
+    // in force and ignore it (see sentNow). A pick equal to the app's own effort needs no rewrite at all. A judge's max
+    // goes to Fable 5.2 as xhigh (sentOn), whichever way the pick got there.
+    const out = sentOn(e.model, p.effort, p.by === 'jev' || p.by === 'haiku', config.floor)
+    const result = yield* send(out !== e.effort ? { ...e, effort: out } : e, p.by)
     // Only requests Auto steered count, at the effort that went out.
     if (p.by !== 'manual' && result.usage && sentNow) {
       await tally($, sentNow, result.usage)

@@ -3,7 +3,7 @@
 // Every harness here keeps a level once it is set (Codex for the thread's later turns, ACP agents for the session),
 // so a level is sent only when it differs from the one in use, and a return to the base is sent as the level itself.
 // Pure: no file, process or network here, so Node's type stripping runs it and the tests reach every branch.
-import { contextFrom, EFFORTS } from '../judge-core.ts'
+import { contextFrom, EFFORTS, sentOn } from '../judge-core.ts'
 import type { AppliedEvent, AppliedLevel, Decision, DecisionInput, Effort, Harness, JudgeSettings } from '../judge-core.ts'
 
 /** The thread as the window client knows it. */
@@ -41,8 +41,8 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     typed,
     context: contextFrom(t.messages),
     current: { model: 'opus', effort },
-    // A go-ahead keeps the level in use, but never a max a judge picked: it is not carried on (EFR-13 案C).
-    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') ? 'xhigh' : effort,
+    // A go-ahead keeps the level in use, but not a max a judge picked (EFR-13 案C); a Min of max keeps it.
+    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && settings.floor !== 'max' ? 'xhigh' : effort,
     settings: { ...settings, withModel: false },
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,
@@ -63,10 +63,14 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
   return { effort: d.effort }
 }
 
-/** What to send and who chose it. A level the model does not offer changes nothing and names nobody. */
-export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
-  const carry = override(t, d)
-  const by = carry.effort || d.effort === t.effort ? chooser(d) : undefined
+/**
+ * What to send and who chose it. A level the model does not offer changes nothing and names nobody. A judge's max goes
+ * to Fable 5.2 as xhigh unless the person's Min (floor) is max (sentOn, EFR-13 案D).
+ */
+export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
+  const effort = d.effort && sentOn(t.model, d.effort, d.by === 'jev' || d.by === 'haiku', floor)
+  const carry = override(t, { effort })
+  const by = carry.effort || effort === t.effort ? chooser(d) : undefined
   return by ? { carry, by } : { carry }
 }
 

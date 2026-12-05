@@ -120,6 +120,7 @@ test('a go-ahead after a judged max keeps xhigh, not max (EFR-13 案C); after a 
   const kept = await decide(inputFor(judged, 'go', settings, true), jev('low'))
   assert.deepEqual([kept.by, kept.effort], ['rule', 'xhigh'])
   assert.deepEqual(turnPlan(judged, kept), { carry: { effort: 'xhigh' }, by: 'rule' })
+  assert.equal((await decide(inputFor(judged, 'go', { ...settings, floor: 'max' }, true), jev('low'))).effort, 'max')
   const named = ctx(sent(opened, { effort: 'max' }, 'named'))
   const still = await decide(inputFor(named, 'go', settings, true), jev('low'))
   assert.deepEqual([still.by, still.effort], ['rule', 'max'])

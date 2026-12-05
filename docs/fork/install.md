@@ -174,7 +174,7 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 | `decided` | 決めた水準（`low`〜`max`）。判定役が答えず何も変えなかったときは `null` |
 | `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
 | `auto` | `named` と `none` 以外は `true` |
-| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準（Fable 5.2 で判定役の max を xhigh にするのは `bounded` に入る）、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
+| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準（Fable 5.2 へ xhigh で送ったときも、ここは判定役の max のまま。送った水準は state の `effort` に出る）、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
 
 書き方の決まりは次のとおり。
 
@@ -272,8 +272,8 @@ weighted cost in all: 553722, per typed prompt: 27686
 
 判定役が max を選ぶのは、人の手を離れて解かせる難しい仕事で、エッジケースの見落としが高くつくもの（脆弱性探し、データを消す・送る・お金を動かす処理を端から端まで作って確かめる仕事、証明や数式の正しさ）と、いちばん深い水準を頼まれたときだけ（EFR-13 の案A・E）。max については次の2つも決まっている。
 
-- 作業の続きで今の水準を引き継ぐ床は xhigh まで。max は引き継がず、そのメッセージで判定役が選んだときだけ（案C）
-- Fable 5.2 では、判定役が選んだ max を xhigh で送る。名指しの max（「max effort」）と、設定の Min を max にしたときは max のまま（案D）
+- 判定役の max は引き継がない。作業の続きで今の水準を引き継ぐ床は xhigh まで。誰も打っていないターン（subagent の完了の知らせなど）と、開き直したチャットの最初のターンでも、判定役の max は xhigh にする。max になるのは、そのメッセージで判定役が選んだときだけ（案C）
+- Fable 5.2 へ送るリクエストでは、判定役が選んだ max を xhigh で送る。モデルを Fable 5.2 に変えた後と subagent も同じ。安いモデルへ振り分けたリクエストは振り分け先のモデルで決まる。名指しの max（「max effort」）と、設定の Min を max にしたときは max のまま（案D）
 
 ### 区切りと段階（EFR-6）
 
@@ -308,7 +308,7 @@ effortless は、選んだ effort をすべてのリクエストに付けて送�
 | Update のカードが出た | 上流 HeyCubit の新しい版の知らせ。押しても `claude plugin update` が「already at the latest version」で終わるので中身は変わらない（CLI で確かめた）。カードには「Installed. Open a new chat…」と出る見込み（コードから読んだ動きで、カードは試していない）。「Later」で閉じる。24時間後にまた出るので、そのたびに閉じる |
 | `/effort` で自分で変えた | Auto が切れ、以後のチャットでも切れたまま。`/effortless auto` で戻す |
 | subagent の effort | 既定（Helpers off）では書き換えない。アプリの値のまま |
-| subagent の完了の知らせで始まるターン | 段階の中なら段階の水準、そうでなければ直前に選んだ effort で送られる（入力が無いので判定役は呼ばない） |
+| subagent の完了の知らせで始まるターン | 段階の中なら段階の水準、そうでなければ直前に選んだ effort で送られる（入力が無いので判定役は呼ばない）。ただし判定役が選んだ max は xhigh にする |
 | work board のエージェント | user スコープに入れると、エージェントのチャットでも effortless が動き、最初のリクエストの effort を書き換える |
 
 ## 7. 既知の問題（導入の妨げになるか）
