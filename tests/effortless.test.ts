@@ -379,17 +379,19 @@ describe('auto', () => {
   // starts with the app's "Continue from where you left off.", which nobody typed. The new load had no pick, so the
   // whole turn went out at the app's effort (medium) instead of the level the chat was on.
   // `stored`: what the store holds from an earlier process (the new one has not read it yet). `hold`: the first read of
-  // the saved settings (session.start's) waits for release(), as a slow store does.
-  const reopened = (on: On, last: object | null, stored: Record<string, unknown> = {}, model?: string, hold = false) => {
+  // the saved settings (session.start's) waits for release(), as a slow store does. `failAt`: which reads of the saved
+  // settings (counted from 1) fail, as a store that is briefly busy does.
+  const reopened = (on: On, last: object | null, stored: Record<string, unknown> = {}, model?: string, o: { hold?: boolean; failAt?: number[] } = {}) => {
     engine(on, { HOME: '/h' }, model, undefined, false)
     const store = new Map(Object.entries(stored))
     let release = () => {}
-    let held = hold ? new Promise<void>(r => (release = r)) : null
+    const held = o.hold ? new Promise<void>(r => (release = r)) : null
+    let reads = 0
     on('store.get', async (_$, e) => {
-      if (e.key === 'savedSettings' && held) {
-        const wait = held
-        held = null
-        await wait
+      if (e.key === 'savedSettings') {
+        reads++
+        if (held && reads === 1) await held
+        if (o.failAt?.includes(reads)) throw new Error('store busy')
       }
       return { value: store.get(e.key) ?? null } as never
     })
@@ -492,7 +494,7 @@ describe('auto', () => {
   })
 
   test("a chat reopened in a new process on Opus: a Min of max saved in the settings panel holds while session.start is still reading it", async ($, on) => {
-    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', true)
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', { hold: true })
     const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
     for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'medium', messageCount: 1 })) {
       // drain
@@ -503,13 +505,44 @@ describe('auto', () => {
   })
 
   test("a chat reopened in a new process on Fable 5.2: a Min of max saved in the settings panel holds while session.start is still reading it", async ($, on) => {
-    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2', true)
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2', { hold: true })
     const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
     for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
       // drain
     }
     release()
     await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a chat reopened in a new process on Opus: a Min of max holds when the first request's read of it fails and a later one gets it", async ($, on) => {
+    // Reads: 1 session.start's (held), 2 the first request's (fails), 3 lastApplied's (gets it).
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', { hold: true, failAt: [2] })
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a chat reopened in a new process on Fable 5.2: a Min of max holds when the first request's read of it fails and a later one gets it", async ($, on) => {
+    // Reads: 1 session.start's (held), 2 the first request's (fails), 3 lastApplied's (gets it).
+    const { sent, release } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2', { hold: true, failAt: [2] })
+    const starting = $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    release()
+    await starting
+    expect(sent[0].effort).toBe('max')
+  })
+
+  test("a chat reopened in a new process: when session.start's read of the saved settings fails, the first request reads them, and a Min of max holds", async ($, on) => {
+    const { sent } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, undefined, { failAt: [1] })
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await step($, 'medium')
     expect(sent[0].effort).toBe('max')
   })
 

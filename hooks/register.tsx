@@ -1131,9 +1131,10 @@ async function lastApplied($: EngineInterface): Promise<Pick | null> {
   if (!by || !EFFORTS.includes(a.effort as Effort)) return null
   // The first request can come before session.start has loaded Auto and the settings (measured on 2.1.330): read them
   // from the store, as session.start does.
-  const [storedAuto, kept] = await Promise.all([$.store.get('isAuto').catch(() => null), $.store.get('savedSettings').catch(() => null)])
+  // The settings go into config (loadSaved), so the rules after this (dropCarriedMax, sentOn) read the same Min and Max.
+  const [storedAuto] = await Promise.all([$.store.get('isAuto').catch(() => null), savedLoaded ? null : loadSaved($)])
   if (storedAuto === false) return null
-  const s = kept && typeof kept === 'object' && Object.keys(kept).length ? readConfig({ ...pluginOptions, ...kept }) : config
+  const s = config
   // A named level runs past Min, Max and save mode, as when it was typed; Auto's own levels stay within them.
   const effort = by === 'named' ? (a.effort as Effort) : capped(bounded(a.effort as Effort, s.floor, s.ceiling), (await read($, saveUntil)) !== null)
   return { model: await sessionModel($), effort, why: 'the level this chat was on', by }
@@ -2369,9 +2370,22 @@ let firstDrawLogged = false
 let drawsTimed = 0
 let lastRenderError = ''
 let sessionStarted = 0
-// The settings saved in the store (savedSettings) are in config: session.start reads them, or the first request of a
-// load that comes before it has (see turn.step).
+// The settings saved in the store (savedSettings) are in config: session.start read them, or a request of this load
+// did before it (loadSaved). A read that failed leaves it false, so the next one tries again.
 let savedLoaded = false
+// What session.start's read of the saved settings gives when it fails (not the same as nothing saved).
+const UNREAD = Symbol('unread')
+/** Reads the saved settings into config, as session.start does. A failed read changes nothing (savedLoaded stays false). */
+async function loadSaved($: EngineInterface) {
+  let kept: unknown
+  try {
+    kept = await $.store.get('savedSettings')
+  } catch {
+    return
+  }
+  if (kept && typeof kept === 'object' && Object.keys(kept).length) config = readConfig({ ...pluginOptions, ...kept })
+  savedLoaded = true
+}
 // When the app's SessionStart came and what it said, for /effortless debug: a cold band that shows late is either a
 // late signal or a redraw the app did not take.
 let classicStart: { at: number; said: string } | null = null
@@ -3901,7 +3915,7 @@ export const register: Register = (on, options) => {
     // band) for a second or more. What the draw does not need runs after, unawaited.
     const [sid, kept, kff, storedAuto, storedAutoModel, storedPick, setupDone] = await Promise.all([
       $.session.id().catch(() => '?'),
-      $.store.get('savedSettings').catch(() => null),
+      $.store.get('savedSettings').catch(() => UNREAD),
       $.store.get('keyFromFile').catch(() => null),
       $.store.get('isAuto').catch(() => null),
       $.store.get('isAutoModel').catch(() => null),
@@ -3911,11 +3925,11 @@ export const register: Register = (on, options) => {
     // Which chat this load serves, and when it started: each chat has its own render log.
     loadedSession = String(sid).slice(0, 8)
     // Settings the app had no /config row for (see saveSetting), over the ones it passed in.
-    if (kept && typeof kept === 'object' && Object.keys(kept).length) {
+    if (kept !== UNREAD && kept && typeof kept === 'object' && Object.keys(kept).length) {
       config = readConfig({ ...pluginOptions, ...kept })
       applyTheme()
     }
-    savedLoaded = true
+    if (kept !== UNREAD) savedLoaded = true
     keyFromFile = kff === true
     await Promise.all([
       typeof storedAuto === 'boolean' ? update($, isAuto, () => storedAuto) : null,
@@ -4381,11 +4395,7 @@ Saved to ${out}.md and .json` }
       // The first request can come before session.start has read the saved settings (measured on 2.1.330), or while it
       // is still reading them: read them as it does, so a Min or Max saved in the panel holds for this turn too
       // (lastApplied, dropCarriedMax, sentOn).
-      if (!savedLoaded) {
-        const kept = await $.store.get('savedSettings').catch(() => null)
-        if (kept && typeof kept === 'object' && Object.keys(kept).length) config = readConfig({ ...pluginOptions, ...kept })
-        savedLoaded = true
-      }
+      if (!savedLoaded) await loadSaved($)
       if (mayReopen) {
         mayReopen = false
         const last = (await read($, pick)) || !(await read($, isAuto)) ? null : await lastApplied($).catch(() => null)
