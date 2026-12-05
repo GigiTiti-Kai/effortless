@@ -1931,6 +1931,17 @@ describe('max (EFR-13 案C and 案D)', () => {
     expect(c.asked.length).toBe(1)
   })
 
+  test("a go-ahead after a judge's max goes out at the app's own level, not max: no judge is asked", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('continue')
+    await c.at('t2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'high'])
+    expect(c.asked.length).toBe(1)
+  })
+
   test("a fallback to Fable 5.2 in the middle of a turn at a judge's max: that request goes as xhigh, the Opus one at max", async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5')
     await c.typed('audit the payment code on your own')
