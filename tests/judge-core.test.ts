@@ -189,6 +189,10 @@ describe('judge core: the rules before the judge', () => {
     // The session effort within Min and Max (EFR-15).
     expect((await decide(input({ typed: 'ok', sessionEffort: 'medium', settings: { ...input().settings, floor: 'max' } }), p)).effort).toBe('max')
     expect((await decide(input({ typed: 'ok', sessionEffort: 'xhigh', settings: { ...input().settings, ceiling: 'medium' } }), p)).effort).toBe('medium')
+    // Save mode caps how far Min raises it, never the session's own.
+    const saving = { ...input().settings, floor: 'high' as const, saving: true }
+    expect((await decide(input({ typed: 'ok', sessionEffort: 'low', settings: saving }), p)).effort).toBe('medium')
+    expect((await decide(input({ typed: 'ok', sessionEffort: 'xhigh', settings: saving }), p)).effort).toBe('xhigh')
     const unknown = await decide(input({ typed: '続けて' }), p)
     expect([unknown.by, unknown.effort, unknown.event.decided]).toEqual(['rule', undefined, null])
     expect(asked.jev).toBe(0)

@@ -2205,6 +2205,33 @@ describe('Min (EFR-15)', () => {
     expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-sonnet-5-5 max', 'claude-sonnet-5-5 max', 'claude-sonnet-5-5 high'])
   })
 
+  test('save mode caps how far Min raises', { options: { effortFloor: 'high' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    await $.command.run({ command: 'effortless', args: 'save' })
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.at('notice', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['medium', 'medium'])
+  })
+
+  test("a skill's own level leaves no Min pick", { options: { effortFloor: 'high' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', 'none')
+    on('skill.prompt', (_$, e) => ({ text: e.text }))
+    const at = async (turnId: string, effort: 'low' | 'xhigh') => {
+      for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', effort, messageCount: 1 })) {
+        // drain
+      }
+    }
+    await c.typed('/session-handoff now')
+    await $.skill.prompt({ skill: 'session-handoff', text: 'the skill', frontmatter: { effort: 'low' }, source: 'user' } as never)
+    // The app sends the skill's low, and the next turn its own xhigh: neither is taken for a level under the Min.
+    await at('t1', 'low')
+    await c.done('t1')
+    await at('notice', 'xhigh')
+    expect(c.sent.map(s => s.effort)).toEqual(['low', 'xhigh'])
+  })
+
   test('a named level and Auto off stay outside Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5', 'none')
     // Auto off: the app's own level goes out, and no pick is made for it.
