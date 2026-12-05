@@ -60,6 +60,7 @@ const opened = await call<Opened>(opt.resume ? 'thread/resume' : 'thread/start',
 // The base is the config's level: a resumed thread may hold one this client chose last time.
 const config = await call<{ config: { model_reasoning_effort?: string | null } }>('config/read', {}).catch(() => undefined)
 let t = threadFrom(opened, list, config?.config.model_reasoning_effort)
+const rollout = opened.thread.path
 // A resumed thread's level may be one a judge chose here before: the record says so (no record yet: the app's).
 if (opt.resume) {
   let log = ''
@@ -68,9 +69,15 @@ if (opt.resume) {
   } catch {
     // No record yet.
   }
-  t = resumedFrom(t, log)
+  // The rollout shows which turns Codex started: a decision for one it never started never applied.
+  let started = ''
+  try {
+    if (rollout) started = readFileSync(rollout, 'utf8')
+  } catch {
+    // Not readable: every decision for a turn that started counts.
+  }
+  t = resumedFrom(t, log, started)
 }
-const rollout = opened.thread.path
 let auto = !opt['no-auto']
 let restoring = false
 let picked: string | undefined
@@ -265,6 +272,19 @@ while (true) {
   }
   const turnId = turn.id
   const seen = turnEffort(text, turnId, defaultFor(list, ranWith.model))
+  if (seen === undefined && text && !turn.ran) {
+    // No turn_context and no answer: Codex never took this turn's level (a hook stopped the turn first). The level and
+    // who chose it are as before, and a pick or the base an Auto off puts back goes again, as when Codex refused the
+    // turn (resumedFrom reads the record so too).
+    if (changed) {
+      t = { ...t, messages: before.messages }
+    } else {
+      t = before
+      picked = pending.picked
+      restoring = pending.restoring
+    }
+    continue
+  }
   if (seen !== undefined) {
     // A turn the model never answered is not counted as run; the thread still holds the level for the next one.
     if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turnId))

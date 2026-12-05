@@ -282,6 +282,20 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   // With nothing applied, the last entry that set the thread's level; a level no entry set is the app's.
   assert.equal(resumedFrom(atLow, [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ decided: 'high', by: 'named', auto: false, turn: 't2' })].join('\n')).by, 'named')
   assert.equal(resumedFrom(atLow, [line({ applied: 'high', by: 'named', turn: 't1' })].join('\n')).by, 'app')
+  // With the rollout, a decision for a turn Codex never started (no turn_context: a hook stopped it first) counts for
+  // nothing, also at the same level: a judge's low after a named low leaves it named; a named medium after the app's
+  // medium leaves it the app's, so the Min holds, as in the window client after such a turn.
+  const started = (...turns) => turns.map(([turn, effort]) => JSON.stringify({ type: 'turn_context', payload: { turn_id: turn, effort } })).join('\n')
+  const sameLow = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ applied: 'low', by: 'named', turn: 't1' }), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')
+  assert.deepEqual(turnPlan(resumedFrom(atLow, sameLow, started(['t1', 'low'])), none, min.floor), { carry: {} })
+  assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'])).by, 'named')
+  const namedOverApp = [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'medium', by: 'named', auto: false, turn: 't2' })].join('\n')
+  assert.deepEqual(turnPlan(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'])), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
+  // One Codex started (its turn_context written: a hook stops a turn after it, as measured in EFR-12), or any without
+  // a rollout to tell, counts as before.
+  assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'], ['t2', 'low'])).by, 'jev')
+  assert.equal(resumedFrom(atLow, sameLow).by, 'jev')
+  assert.equal(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'], ['t2', 'medium'])).by, 'named')
   // A judge's choice of the same level is the judge's, as on the thread (sent).
   assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
