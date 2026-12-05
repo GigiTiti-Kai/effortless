@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
+import { resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
 import { appliedEvent, command, inputFor, judgeable, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide, jevRequest } from '../hooks/judge-core.ts'
 
@@ -138,6 +138,25 @@ test("no judge answers after a judged max: xhigh goes, by rule (EFR-13 案C); af
   assert.deepEqual(turnPlan(sent(judged, plan.carry, plan.by), none, settings.floor), { carry: {} })
   assert.deepEqual(turnPlan(judged, none, 'max'), { carry: {} })
   assert.deepEqual(turnPlan(sent(opened, { effort: 'max' }, 'named'), none, settings.floor), { carry: {} })
+})
+
+test("--resume: a max a judge chose here before is the judge's again, so no answer or a go sends xhigh (EFR-13 案C)", async () => {
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const resumed = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'max' }, list, 'medium')
+  const line = (o) => JSON.stringify({ v: 1, harness: 'codex', session: 'th', at: 1, ...o })
+  const log = [line({ decided: 'max', by: 'jev', auto: true }), line({ applied: 'max', by: 'jev' }), line({ decided: null, by: 'none', auto: false }), 'cut sho'].join('\n')
+  const t = resumedFrom(resumed, log)
+  assert.equal(t.by, 'jev')
+  const none = await decide(inputFor(t, 'now migrate the refunds table', settings, true), down)
+  assert.deepEqual(turnPlan(t, none, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
+  const go = await decide(inputFor(remember(t, 'assistant', 'Fixed. Next I will run the tests.'), 'go', settings, true), down)
+  assert.deepEqual([go.by, turnPlan(t, go, settings.floor).carry], ['rule', { effort: 'xhigh' }])
+  // The app's own max, a named one, a later level of another source, or another thread's record: the app's, kept.
+  assert.equal(resumedFrom(resumed, '').by, 'app')
+  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false })).by, 'app')
+  assert.equal(resumedFrom(resumed, [line({ decided: 'max', by: 'jev', auto: true }), line({ applied: 'max', by: 'manual' })].join('\n')).by, 'app')
+  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true }).replace('"th"', '"other"')).by, 'app')
+  assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true })).by, 'app')
 })
 
 test('Jev down: Haiku stands in; both down: the level is kept and the input still goes', async () => {

@@ -44,6 +44,28 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
 }
 
 /**
+ * A resumed thread as this client left it. threadFrom names the level a thread comes back with the app's; when the
+ * record's last level for this thread (a decision or an applied level) is that level and a judge chose it, it is the
+ * judge's again, so a judge's max is not carried on after --resume as if the app had set it (EFR-13 案C). `log`: the
+ * record's text (window-judge.ts record, one event per line).
+ */
+export function resumedFrom(t: WindowThread, log: string): WindowThread {
+  let last: { level: string; by: string } | undefined
+  for (const line of log.split('\n')) {
+    if (!line.includes(t.id)) continue
+    try {
+      const e = JSON.parse(line) as { harness?: string; session?: string; by?: string; decided?: string | null; applied?: string | null }
+      if (e.harness !== t.harness || e.session !== t.id || !e.by) continue
+      const level = e.decided ?? e.applied
+      if (level) last = { level, by: e.by }
+    } catch {
+      // A line cut short: the earlier ones stand.
+    }
+  }
+  return last && last.level === t.effort && (last.by === 'jev' || last.by === 'haiku') ? { ...t, by: last.by } : t
+}
+
+/**
  * The level one turn ran at: the effort of the rollout's turn_context for that turn id (the last one, when Codex wrote
  * several). Codex writes null for a turn run at the model's default (nothing configured or sent): that is `fallback`.
  * undefined when the turn has none yet: an earlier turn's level is never taken for this one.

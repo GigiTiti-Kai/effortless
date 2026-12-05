@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
-import { defaultFor, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
+import { defaultFor, resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
 import { appliedEvent, command, inputFor, judgeable, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
@@ -60,6 +60,16 @@ const opened = await call<Opened>(opt.resume ? 'thread/resume' : 'thread/start',
 // The base is the config's level: a resumed thread may hold one this client chose last time.
 const config = await call<{ config: { model_reasoning_effort?: string | null } }>('config/read', {}).catch(() => undefined)
 let t = threadFrom(opened, list, config?.config.model_reasoning_effort)
+// A resumed thread's level may be one a judge chose here before: the record says so (no record yet: the app's).
+if (opt.resume) {
+  let log = ''
+  try {
+    log = readFileSync(LOG, 'utf8')
+  } catch {
+    // No record yet.
+  }
+  t = resumedFrom(t, log)
+}
 const rollout = opened.thread.path
 let auto = !opt['no-auto']
 let restoring = false
