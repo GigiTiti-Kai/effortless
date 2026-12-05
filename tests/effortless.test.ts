@@ -2207,15 +2207,18 @@ describe('Min (EFR-15)', () => {
 
   test('a named level and Auto off stay outside Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5', 'none')
-    await c.typed('low effort: fix the typo in the README')
+    // Auto off: the app's own level goes out, and no pick is made for it.
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await c.typed('fix the typo in the README')
     await c.at('t1', 0)
     await c.done('t1')
-    await c.at('notice', 0)
-    await c.done('notice')
+    expect(c.log()).not.toContain('under your Min')
     await $.command.run({ command: 'effortless', args: 'auto' })
-    await c.typed('and the other typo')
+    await c.typed('low effort: and the other typo')
     await c.at('t2', 0)
-    expect(c.sent.map(s => s.effort)).toEqual(['low', 'low', 'high'])
+    await c.done('t2')
+    await c.at('notice', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'low', 'low'])
   })
 })
 
