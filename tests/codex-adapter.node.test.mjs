@@ -127,6 +127,19 @@ test('a go-ahead after a judged max keeps xhigh, not max (EFR-13 案C); after a 
   assert.deepEqual(turnPlan(named, still).carry, {})
 })
 
+test("no judge answers after a judged max: xhigh goes, by rule (EFR-13 案C); after a named max or with a Min of max nothing is sent", async () => {
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const judged = sent(opened, { effort: 'max' }, 'jev')
+  const none = await decide(inputFor(judged, 'now migrate the refunds table', settings, true), down)
+  assert.deepEqual([none.by, none.effort], ['none', undefined])
+  const plan = turnPlan(judged, none, settings.floor)
+  assert.deepEqual(plan, { carry: { effort: 'xhigh' }, by: 'rule' })
+  // The next message no judge answers keeps xhigh: nothing more to send.
+  assert.deepEqual(turnPlan(sent(judged, plan.carry, plan.by), none, settings.floor), { carry: {} })
+  assert.deepEqual(turnPlan(judged, none, 'max'), { carry: {} })
+  assert.deepEqual(turnPlan(sent(opened, { effort: 'max' }, 'named'), none, settings.floor), { carry: {} })
+})
+
 test('Jev down: Haiku stands in; both down: the level is kept and the input still goes', async () => {
   const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), sleep: () => new Promise(() => undefined), now: () => 0 }
   const haiku = await decide(inputFor(opened, 'migrate the auth module to the new store', settings, true), { ...down, askHaiku: async () => ({ text: '{"model":"opus","effort":"xhigh","sure":0.8,"why":"migration"}', tokens: 9 }) })

@@ -46,6 +46,13 @@ test("Hermes on Fable 5.2: a judged max goes as xhigh; a named max or a Min of m
   assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }), { carry: { effort: 'max' }, by: 'jev' })
 })
 
+test("Hermes: when no judge answers after a judged max, xhigh is set, by rule (EFR-13 案C)", async () => {
+  const t = sent(sessionFrom('hermes', 's', hermes('high')), { effort: 'max' }, 'jev')
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const d = await decide(inputFor(t, 'now migrate the refunds table', settings, true), down)
+  assert.deepEqual(turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
+})
+
 test("a judged max on an agent with no max goes as its highest level, xhigh (the owner's decision, EFR-12)", async () => {
   for (const [harness, options] of [['grok', grok], ['agy', agy]]) {
     const t = sessionFrom(harness, 's', options)
