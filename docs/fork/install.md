@@ -144,7 +144,7 @@ claude plugin install effortless@effortless-fork
 本体のメイン会話のリクエストを送るたびに、実際に送った effort と、それを誰が決めたかを1行の JSON で書く。中身が前と同じなら書かない。書けなかったときは黙って捨て、リクエストは止めない（次のリクエストでまた書く）。`settings.json` は書かない。subagent のリクエストは書かない。
 
 ```json
-{"session_id":"7f3c…","effort":"low","auto":true,"by":"jev","at":1794814304}
+{"session_id":"7f3c…","effort":"low","auto":true,"by":"jev","said":"low","at":1794814304}
 ```
 
 | フィールド | 中身 |
@@ -153,6 +153,7 @@ claude plugin install effortless@effortless-fork
 | `effort` | そのリクエストが実際に出た effort（`low`〜`max`）。effort を持たないモデル（Haiku）では `null` |
 | `auto` | Auto が決めた値なら `true`（`by` が `jev`・`haiku`・`rule`・`phase`）。それ以外は `false` |
 | `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼の決まり）、`phase`（段階の表）、`manual`（アプリの effort やボタンで本人が選んだ）、`named`（メッセージで水準を指定した）、`skill`（スキルの設定欄の effort）、`app`（mod は書き換えず、アプリの effort がそのまま出た。Auto off も含む） |
+| `said` | `by` が `jev`・`haiku` のときだけ。判定役自身の答え（寄せ・Min・Max を掛ける前）。開き直したチャットが、判定役が max と答えたのか、Min が上げた max なのかを知るため（Fable 5.2 では前者だけ xhigh で送る）。EFR-14 より前のファイルには無い |
 | `at` | 書いた時刻（unix 秒）。値が変わったときだけ進む |
 
 ターンの途中で区切りの無いリクエストは、そのターンの水準を引き継ぐので、`by` も引き継ぐ。ステータスライン側は、`session_id` が一致したときだけこの値を使い、ファイルが無い・読めない・JSON が壊れているときは入力 JSON の `effort.level` に戻す。

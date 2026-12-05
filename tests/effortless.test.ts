@@ -177,7 +177,7 @@ describe('auto', () => {
     const applied = () => written.filter(w => w.path === '/h/.claude/effortless-applied-sess-1.json').map(w => JSON.parse(w.text))
     await $.prompt.submit({ text: 'rename this one variable for me', wait: false, origin: { kind: 'composer' } })
     await step($)
-    expect(applied()).toEqual([{ session_id: 'sess-1', effort: 'low', auto: true, by: 'haiku', at: expect.any(Number) }])
+    expect(applied()).toEqual([{ session_id: 'sess-1', effort: 'low', auto: true, by: 'haiku', said: 'low', at: expect.any(Number) }])
     // The same level and setter again: nothing new is written.
     await step($)
     expect(applied().length).toBe(1)
@@ -610,6 +610,41 @@ describe('auto', () => {
     expect(sent[0].effort).toBe('max')
   })
 
+
+  test("on Fable 5.2 with a Min of max, the applied file keeps what the judge itself answered beside the xhigh that went out", async ($, on) => {
+    const { applied } = reopened(on, null, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')
+    mock.clock(on)
+    judgeSays(on, '{"model":"opus","effort":"max","why":"audit"}')
+    await $.prompt.submit({ text: 'audit the payment code on your own', wait: false, origin: { kind: 'composer' } } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    expect(applied().at(-1)).toEqual({ session_id: 'sess-r', effort: 'xhigh', auto: true, by: 'haiku', said: 'max', at: expect.any(Number) })
+  })
+
+  test("a chat reopened in a new process on Fable 5.2 with a Min of max: a max the judge answered (sent as xhigh) comes back as xhigh, not max", async ($, on) => {
+    const { sent } = reopened(on, { session_id: 'sess-r', effort: 'xhigh', auto: true, by: 'jev', said: 'max', at: 1 }, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    expect(sent[0].effort).toBe('xhigh')
+  })
+
+  test("a chat reopened on Fable 5.2 with a Min of max after a judge's max went out on Opus: it comes back as xhigh", async ($, on) => {
+    const { sent } = reopened(on, { ...LAST_MAX, said: 'max' }, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    expect(sent[0].effort).toBe('xhigh')
+  })
+
+  test("a chat reopened on Fable 5.2 with a Min of max: a max the Min made from the judge's high comes back as max", async ($, on) => {
+    const { sent } = reopened(on, { ...LAST_MAX, said: 'high' }, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })) {
+      // drain
+    }
+    expect(sent[0].effort).toBe('max')
+  })
 
   test("a chat reopened in a new process on Fable 5.2: a Min of max saved in the settings panel keeps the judge's max before session.start", async ($, on) => {
     const { sent } = reopened(on, LAST_MAX, { savedSettings: { effortFloor: 'max' } }, 'claude-fable-5-2')

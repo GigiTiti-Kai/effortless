@@ -1100,6 +1100,8 @@ type AppliedBy = Pick['by'] | 'skill' | 'app'
 let sentBy: AppliedBy | undefined
 // The model the level in force was taken on: a request on another model takes its own level (goesOutAt).
 let sentModel: string | undefined
+// What the judge itself answered for the level in force (Pick.said), written with it so a reopened chat knows (sentOn).
+let sentSaid: Effort | undefined
 /** A judge answered max for this pick: on Fable 5.2 it goes as xhigh (sentOn, EFR-13 案D). */
 const judgeSaidMax = (p: Pick) => (p.by === 'jev' || p.by === 'haiku') && p.said === 'max'
 const AUTO_BY: readonly AppliedBy[] = ['jev', 'haiku', 'rule', 'phase']
@@ -1109,11 +1111,13 @@ let appliedWritten = ''
  * ~/.claude/effortless-applied-<session id>.json, {session_id, effort, auto, by, at}. Written only when it changes; a
  * write that fails is dropped (and tried again on the next request).
  */
-async function writeApplied($: EngineInterface, effort: Effort | undefined, by: AppliedBy) {
+async function writeApplied($: EngineInterface, effort: Effort | undefined, by: AppliedBy, said?: Effort) {
   const [sid, home] = await Promise.all([$.session.id().catch(() => ''), homeDir($)])
   // The id names the file: anything but a plain id is not written.
   if (!home || !/^[\w-]+$/.test(String(sid))) return
-  const state = { session_id: String(sid), effort: effort ?? null, auto: AUTO_BY.includes(by), by }
+  // said: what the judge itself answered, so a reopened chat sends a max it answered to Fable 5.2 as xhigh (sentOn).
+  const judged = (by === 'jev' || by === 'haiku') && said !== undefined
+  const state = { session_id: String(sid), effort: effort ?? null, auto: AUTO_BY.includes(by), by, ...(judged ? { said } : {}) }
   const key = JSON.stringify(state)
   if (key === appliedWritten) return
   appliedWritten = key
@@ -1132,7 +1136,7 @@ let mayReopen = true
 async function lastApplied($: EngineInterface): Promise<Pick | null> {
   const [sid, home] = await Promise.all([$.session.id().catch(() => ''), homeDir($)])
   if (!home || !/^[\w-]+$/.test(String(sid))) return null
-  const a = JSON.parse(String(await $.fs.read(`${home}/.claude/effortless-applied-${sid}.json`))) as { effort?: unknown; by?: unknown }
+  const a = JSON.parse(String(await $.fs.read(`${home}/.claude/effortless-applied-${sid}.json`))) as { effort?: unknown; by?: unknown; said?: unknown }
   const by = [...AUTO_BY, 'named'].includes(a.by as AppliedBy) ? (a.by as Pick['by']) : undefined
   if (!by || !EFFORTS.includes(a.effort as Effort)) return null
   // The first request can come before session.start has loaded Auto and the settings (measured on 2.1.330): read them
@@ -1143,9 +1147,10 @@ async function lastApplied($: EngineInterface): Promise<Pick | null> {
   const s = config
   // A named level runs past Min, Max and save mode, as when it was typed; Auto's own levels stay within them.
   const effort = by === 'named' ? (a.effort as Effort) : capped(bounded(a.effort as Effort, s.floor, s.ceiling), (await read($, saveUntil)) !== null)
-  // The file does not say what the judge itself answered (Pick.said): a max it brings back is not taken for the judge's
-  // own on Fable 5.2 (sentOn), so with a Min of max it stays max; without one it is not carried on (dropCarriedMax).
-  return { model: await sessionModel($), effort, why: 'the level this chat was on', by }
+  // What the judge itself answered comes back too: Min may raise the level again, but a max the judge answered still
+  // goes to Fable 5.2 as xhigh (sentOn). A file written before EFR-14 has none: that level is not taken for the judge's.
+  const said = (by === 'jev' || by === 'haiku') && EFFORTS.includes(a.said as Effort) ? { said: a.said as Effort } : {}
+  return { model: await sessionModel($), effort, why: 'the level this chat was on', by, ...said }
 }
 // The break since the last main-chat request, if any (see sentNow). A forked skill runs apart and is none (measured).
 let breakSince: false | 'typed' | 'skill' | 'toolsearch' = false
@@ -4359,14 +4364,17 @@ Saved to ${out}.md and .json` }
     // too (lastApplied, dropCarriedMax). Only while no read succeeds is the Min unknown (lowerFloor).
     if (!savedLoaded) await loadSaved($)
     // Every main-conversation response, whatever its effort, keeps the cache warm for its lifetime from now.
-    const send = async function* (request: typeof e, by: AppliedBy = 'app') {
+    const send = async function* (request: typeof e, by: AppliedBy = 'app', said?: Effort) {
       if (e.agentId === undefined) {
         // Between breaks a request goes out at the level in force, whatever it carries; after one, at what it carries.
         const out = goesOutAt(e.index, request.effort, request.model)
         // A request that keeps the level in force (no break since the last) keeps who set it; any other takes `by`.
         const isBreak = breakSince && !(breakSince === 'toolsearch' && keyOf(request.model) === 'fable')
         const keeps = e.index > 0 && sentNow && !isBreak && request.model === sentModel
-        if (!(keeps && sentBy)) sentBy = by
+        if (!(keeps && sentBy)) {
+          sentBy = by
+          sentSaid = said
+        }
         if (e.index > 0 && sentNow && !isBreak && request.model !== sentModel) void proof($, `request ${e.index}: the model changed mid-turn (${sentModel} -> ${request.model}), ${out ?? 'none'} goes out`)
         if (e.index > 0 && breakSince) {
           const what = breakSince === 'skill' ? 'a skill was loaded' : breakSince === 'typed' ? 'a message was typed' : 'ToolSearch ran'
@@ -4381,7 +4389,7 @@ Saved to ${out}.md and .json` }
         lastRequest = { index: e.index, appModel: e.model, appEffort: e.effort, model: request.model, effort: sentNow ?? request.effort, at: Date.now() }
         if (e.index === 0 && request.effort !== e.effort) void proof($, `request ${e.index} (${request.model}): effort ${e.effort ?? 'none'} -> ${request.effort ?? 'none'} sent`)
         // Haiku takes no effort, whatever the request carries.
-        await writeApplied($, keyOf(request.model) === 'haiku' ? undefined : sentNow, sentBy ?? by).catch(() => undefined)
+        await writeApplied($, keyOf(request.model) === 'haiku' ? undefined : sentNow, sentBy ?? by, sentSaid).catch(() => undefined)
       }
       const answer = yield* next(request)
       // Inside the hook ($ calls after it returns are refused), and never allowed to break the request.
@@ -4453,7 +4461,7 @@ Saved to ${out}.md and .json` }
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.
       void proof($, `request ${e.index}: ${e.model} -> ${to} at ${goesOutAt(e.index, effort, to) ?? effort ?? 'none'}`)
-      const result = yield* send({ ...e, model: to, effort }, e.index === 0 && picked ? picked.by : 'app')
+      const result = yield* send({ ...e, model: to, effort }, e.index === 0 && picked ? picked.by : 'app', e.index === 0 ? picked?.said : undefined)
       if (picked && picked.by !== 'manual' && result.usage) await tally($, picked.effort, result.usage)
       return result
     }
@@ -4490,7 +4498,7 @@ Saved to ${out}.md and .json` }
     // in force and ignore it (see sentNow). A pick equal to the app's own effort needs no rewrite at all. A judge's max
     // goes to Fable 5.2 as xhigh (sentOn), whichever way the pick got there.
     const out = sentOn(e.model, p.effort, judgeSaidMax(p))
-    const result = yield* send(out !== e.effort ? { ...e, effort: out } : e, p.by)
+    const result = yield* send(out !== e.effort ? { ...e, effort: out } : e, p.by, p.said)
     // Only requests Auto steered count, at the effort that went out.
     if (p.by !== 'manual' && result.usage && sentNow) {
       await tally($, sentNow, result.usage)
