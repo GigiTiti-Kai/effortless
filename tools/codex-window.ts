@@ -250,32 +250,19 @@ while (true) {
   const turn = await runTurn(typed, carry)
   const changed = elsewhere !== mark
   if (decided) record(turn ? { ...decided, turn: turn.id } : decided)
-  if (!turn) {
-    // Nothing was sent: the thread, a pick and an Auto off restore are as they were, unless another client changed
-    // the level meanwhile (that pick is the latest; only the message is taken back).
-    if (changed) {
-      t = { ...t, messages: before.messages }
-    } else {
-      t = before
-      picked = pending.picked
-      restoring = pending.restoring
-    }
-    continue
-  }
   // The level this turn ran at, from its own turn_context. None seen (an ephemeral thread, a rollout not written
   // yet): nothing is recorded.
   let text = ''
   try {
-    if (rollout) text = readFileSync(rollout, 'utf8')
+    if (turn && rollout) text = readFileSync(rollout, 'utf8')
   } catch {
     // Not written yet.
   }
-  const turnId = turn.id
-  const seen = turnEffort(text, turnId, defaultFor(list, ranWith.model))
-  if (seen === undefined && text && !turn.ran) {
-    // No turn_context and no answer: Codex never took this turn's level (a hook stopped the turn first). The level and
-    // who chose it are as before, and a pick or the base an Auto off puts back goes again, as when Codex refused the
-    // turn (resumedFrom reads the record so too).
+  const seen = turn ? turnEffort(text, turn.id, defaultFor(list, ranWith.model)) : undefined
+  if (!turn || (seen === undefined && text && !turn.ran)) {
+    // Nothing was sent, or Codex never took this turn's level (no turn_context and no answer: a hook stopped the turn
+    // first; resumedFrom reads the record so too): the thread, a pick and an Auto off restore are as they were, unless
+    // another client changed the level meanwhile (that pick is the latest; only the message is taken back).
     if (changed) {
       t = { ...t, messages: before.messages }
     } else {
@@ -287,7 +274,7 @@ while (true) {
   }
   if (seen !== undefined) {
     // A turn the model never answered is not counted as run; the thread still holds the level for the next one.
-    if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turnId))
+    if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turn.id))
     // What ran is the level in use: a level that did not take is sent again when it is picked again. A level another
     // client set during the turn is newer than what the turn ran at, and stays.
     if (!changed) t = ranAt(t, before, seen)
