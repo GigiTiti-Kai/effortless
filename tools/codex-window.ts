@@ -10,9 +10,9 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
-import { defaultFor, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
+import { defaultFor, resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -60,6 +60,16 @@ const opened = await call<Opened>(opt.resume ? 'thread/resume' : 'thread/start',
 // The base is the config's level: a resumed thread may hold one this client chose last time.
 const config = await call<{ config: { model_reasoning_effort?: string | null } }>('config/read', {}).catch(() => undefined)
 let t = threadFrom(opened, list, config?.config.model_reasoning_effort)
+// A resumed thread's level may be one a judge chose here before: the record says so (no record yet: the app's).
+if (opt.resume) {
+  let log = ''
+  try {
+    log = readFileSync(LOG, 'utf8')
+  } catch {
+    // No record yet.
+  }
+  t = resumedFrom(t, log)
+}
 const rollout = opened.thread.path
 let auto = !opt['no-auto']
 let restoring = false
@@ -211,7 +221,7 @@ while (true) {
     picked = undefined
   } else if (restoring) {
     carry = restore(t)
-    by = 'app'
+    by = restoredBy(t, carry)
     restoring = false
   } else if (auto && judgeable(t)) {
     const d = await decide(inputFor(t, typed, settings, auto), ports)
@@ -220,10 +230,10 @@ while (true) {
       // Set elsewhere while the judge thought (Auto went off): that pick stands, the late verdict is dropped.
       console.log(`[effortless] ${t.effort} set elsewhere while judging: kept`)
     } else {
-      const p = turnPlan(t, d)
+      const p = turnPlan(t, d, settings.floor)
       carry = p.carry
       by = p.by
-      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: kept ${t.effort}\n`)
+      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: ${p.carry.effort ? `${p.carry.effort}, not the judge's last max` : `kept ${t.effort}`}\n`)
     }
   }
   const before = t
@@ -260,7 +270,7 @@ while (true) {
     if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turnId))
     // What ran is the level in use: a level that did not take is sent again when it is picked again. A level another
     // client set during the turn is newer than what the turn ran at, and stays.
-    if (!changed && seen !== t.effort) t = { ...t, effort: seen, by: 'app' }
+    if (!changed) t = ranAt(t, before, seen)
   }
 }
 quitting = true

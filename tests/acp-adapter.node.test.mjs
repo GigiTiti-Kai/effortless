@@ -34,6 +34,26 @@ test('Hermes: a judged max is sent; a level outside the core (ultra, none, defau
   for (const level of ['ultra', 'none', 'default']) assert.equal(judgeable(sessionFrom('hermes', 's', hermes(level))), false)
 })
 
+test("Hermes on Fable 5.2: a max Jev answered goes as xhigh, with a Min of max too; a named max, or a lower answer a Min of max raises, goes as max (EFR-13 案D)", async () => {
+  const fable = hermes('high').map(o => (o.id === 'model' ? { ...o, currentValue: 'anthropic:claude-fable-5-2' } : o))
+  const t = sessionFrom('hermes', 's', fable)
+  const plan = async (typed, s = settings, said = 'max') => {
+    const d = await decide(inputFor(t, typed, s, true), jev(said))
+    return turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, s.floor)
+  }
+  assert.deepEqual(await plan('audit the payment code on your own'), { carry: { effort: 'xhigh' }, by: 'jev' })
+  assert.deepEqual(await plan('max effort: audit the payment code'), { carry: { effort: 'max' }, by: 'named' })
+  assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }), { carry: { effort: 'xhigh' }, by: 'jev' })
+  assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }, 'high'), { carry: { effort: 'max' }, by: 'jev' })
+})
+
+test("Hermes: when no judge answers after a judged max, xhigh is set, by rule (EFR-13 案C)", async () => {
+  const t = sent(sessionFrom('hermes', 's', hermes('high')), { effort: 'max' }, 'jev')
+  const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
+  const d = await decide(inputFor(t, 'now migrate the refunds table', settings, true), down)
+  assert.deepEqual(turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, settings.floor), { carry: { effort: 'xhigh' }, by: 'rule' })
+})
+
 test("a judged max on an agent with no max goes as its highest level, xhigh (the owner's decision, EFR-12)", async () => {
   for (const [harness, options] of [['grok', grok], ['agy', agy]]) {
     const t = sessionFrom(harness, 's', options)

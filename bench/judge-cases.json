@@ -1,5 +1,5 @@
 {
- "about": "Labelled prompts for /effortless bench. `ok` lists every effort a careful person would accept for the message on `current.model`; the first is the cheapest acceptable. `context` is what the judge sees of the conversation (the last user message and the end of the assistant's reply). Cases marked holdout were written before the judge prompts were tuned on the rest and are never tuned against; report both sets.",
+ "about": "Labelled prompts for /effortless bench. `ok` lists every effort a careful person would accept for the message on `current.model`; the first is the cheapest acceptable. `context` is what the judge sees of the conversation (the last user message and the end of the assistant's reply). Cases marked holdout were written before the judge prompts were tuned on the rest and are never tuned against; report both sets. Kinds max and near-max (EFR-14) test when the judge picks max (EFR-13 plan A): a max case accepts max alone, so the bench tells one wording of the max criteria from another; a near-max case is a look-alike that stops at xhigh or lower. So the overall and tuned-on scores are not comparable with runs before these 20 cases (README: 73 cases): compare the max and near-max rows of the two wordings, and the held-out row with older runs. Both are made up, never the owner's messages.",
  "cases": [
   {
    "id": "t01",
@@ -982,6 +982,257 @@
    "ok": [
     "medium",
     "high"
+   ]
+  },
+  {
+   "id": "mx01",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Audit our OAuth login and session handling on your own and find every way someone could take over another user's account. Write up each finding with a working proof; I won't check in until tomorrow.",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx02",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "退会したユーザーのデータを全テーブルから消す処理を作って。消し残しも消しすぎも無いことを、自分で最後まで確かめてから報告して。途中は見ないので任せる",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx03",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Build the nightly job that emails every customer their invoice, end to end, and make sure yourself that nobody can get someone else's invoice or the same one twice before you hand it back. I'm offline for the rest of the day.",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx04",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "送金の再試行処理を作り直して。二重送金も取りこぼしも起きないことを、タイムアウトや途中で落ちた場合まで含めて自分で全部確かめておいて。結果だけ後で見る",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx05",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Prove that the new rounding in our interest calculation never loses or creates a cent over any sequence of deposits and withdrawals, or find a counterexample. Take as long as you need.",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx06",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "このファイルアップロードのAPIに、パストラバーサルや形式・サイズのすり抜けのような穴が無いか、一人で端から端まで探して。見つけたら直して、再現するテストも付けて。終わるまで声をかけなくていい",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx07",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Write the script that merges duplicate customer records in production, and prove on a copy of the data that no order, payment or address is lost or ends up on the wrong person. Only come back when it's airtight.",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx08",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Fuzz our binary message parser on your own until you're confident it can't be crashed or made to read out of bounds, and fix whatever you find. Don't wait for me.",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx09",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "この料金計算の式が、割引・税・端数処理のどの組み合わせでも仕様どおりの金額になることを証明して。反例があれば見つけて。急がないから納得いくまでやって",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "mx10",
+   "kind": "max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "これは時間もトークンもいくら使ってもいいから、いちばん深いところまで考えて: うちの分散ロックで、ネットワークが切れたときに2つのワーカーが同時に書き込むことはあり得る？",
+   "ok": [
+    "max"
+   ]
+  },
+  {
+   "id": "nx01",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Let's go through the OAuth login code together for ways to take over another user's account. Show me each lead as you find it and I'll tell you which ones to chase.",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "nx02",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "context": "user: build the batch that deletes withdrawn users' data\nassistant: I've drafted the deletion for the users and orders tables and listed what each step removes. Before I touch the payment tables: should their rows be deleted or anonymised?",
+   "message": "anonymise them, then show me the diff before you run anything",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "nx03",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "請求メールが二重に送られてるって問い合わせが今来てる。とにかくすぐ送信を止めて。原因は後でいい",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "nx04",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Add the new currency to the payment module the same way we added the last three: config, rounding table, display, tests. Follow the checklist in docs/currency.md.",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "nx05",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Let's check the interest rounding step by step: start with deposits only, show me what you find, and we'll decide the next case together.",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "nx06",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "ファイルアップロードのAPIを一緒に見ていこう。まず怪しいところを3つ挙げて。どこから掘るかは私が決める",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "nx07",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Prod is broken right now: the duplicate-merge script just ran and orders are showing up on the wrong customers. Stop it and roll it back, fast.",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "nx08",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "送金まわり、もっと安全にしといて",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "nx09",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Bump every dependency that has a known CVE to its patched version, following the usual upgrade checklist, and keep the tests green.",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "nx10",
+   "kind": "near-max",
+   "current": {
+    "model": "opus",
+    "effort": "high"
+   },
+   "message": "Dig into why our test suite got 40% slower since March and come back with the main causes. No need to fix anything.",
+   "ok": [
+    "high",
+    "xhigh"
    ]
   }
  ]

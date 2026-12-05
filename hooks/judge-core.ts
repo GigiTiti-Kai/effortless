@@ -20,7 +20,7 @@ Models, cheapest first:
 - opus: hard debugging, architecture, large refactors, careful reviews.
 - fable: the hardest long-horizon or research-level work.
 
-Effort: low for quick answers, medium for normal work, high for hard problems, xhigh or max only for very hard ones.
+Effort: low for quick answers, medium for normal work, high for hard problems, xhigh for very hard ones. Pick max only for hard work handed off to finish without the person, where a missed edge case is costly (hunting security holes, building and checking end to end something that deletes data, sends messages or moves money, proving a result correct), or when the person explicitly asks for the deepest effort there is ("think hard" and "ultrathink" are not that); never for work they watch and steer step by step, a routine large change, an unclear request that needs a question first, something urgent, or only because the current effort is max.
 
 Effort is relative to the model in use ("Current" names it): a stronger model needs less effort for the same job. Opus at medium does about what Sonnet does at high, and Fable is stronger again. So for one and the same task pick one step lower on Opus than on Sonnet, and lower still on Fable; on Sonnet, go one step higher for hard work than you would on Opus.
 
@@ -95,10 +95,16 @@ export const JEV_EFFORTS: Record<Effort, { what: string; not_for: string; exampl
     not_for: 'A large but straightforward change or a normal review (high).',
     examples: ["We've tried three times to fix the race condition in the job queue; dig until you find the root cause.", '端末をまたいでオフラインでも編集できるように、データの持ち方と同期の仕組みを設計して'],
   },
+  // EFR-13 案A: max for hard work handed off where a missed edge case is costly; the examples are made up (EFR-5: never
+  // the owner's own messages) and kept apart from bench/judge-cases.json.
   max: {
-    what: 'The hardest research-level work, or the person explicitly asks for the deepest possible effort.',
-    not_for: 'Very hard engineering work that a long investigation can finish (xhigh).',
-    examples: ['Prove or disprove that this consensus algorithm stays safe under network partitions, with a full argument.'],
+    what: 'Hard work handed off to finish without the person, where a missed edge case is costly: hunting security holes, building and checking end to end something that deletes data, sends messages or moves money, proving a result or a formula correct. Or the person explicitly asks for the deepest possible effort.',
+    not_for: 'Work the person watches and steers step by step; a large change that follows a known routine; an unclear request that should get a question back first; anything urgent (xhigh or lower).',
+    examples: [
+      'Go through the admin API on your own for any way to read or change data you should not reach, fix what you find and prove each fix with a test. I will read the results tomorrow.',
+      'プラン変更の処理を作り直して。日割り・返金・二重請求のどれも起きないことを、途中で落ちた場合も含めて自分で最後まで確かめてから渡して',
+      'Prove or disprove that this consensus algorithm stays safe under network partitions, with a full argument.',
+    ],
   },
 }
 export const JEV_EFFORT_FOCUS = 'Judge how much looking things up, tool use and planning the request needs, not how long or casual the message is.'
@@ -220,14 +226,27 @@ export function carriesWork(texts: readonly string[]): string[] {
 
 /**
  * The floors the two Nouls set (at 0.5 or more): carrying on with work under way keeps at least the current
- * effort, and a message that needs looking things up gets at least medium.
+ * effort, up to xhigh, and a message that needs looking things up gets at least medium. Max is never carried on: it
+ * runs only when the judge picks it for the message itself (EFR-13 案C).
  */
 export function jevFloor(effort: Effort, current: Effort | undefined, continuesWork?: number, needsLookup?: number): Effort {
   const at = (e: Effort) => EFFORTS.indexOf(e)
   let floor: Effort = 'low'
   if (typeof needsLookup === 'number' && needsLookup >= 0.5) floor = 'medium'
-  if (current && typeof continuesWork === 'number' && continuesWork >= 0.5 && at(current) > at(floor)) floor = current
+  const kept = current === 'max' ? 'xhigh' : current
+  if (kept && typeof continuesWork === 'number' && continuesWork >= 0.5 && at(kept) > at(floor)) floor = kept
   return at(effort) < at(floor) ? floor : effort
+}
+
+/**
+ * The level a request goes out at on the model it goes to: on Fable 5.2 a max a judge answered (Jev, or Haiku standing
+ * in) goes as xhigh, whatever the person's Min (EFR-13 案D: Anthropic keeps Fable 5.2's max for rare work). A max the
+ * person named, or one only their settings made (a lower answer raised by Min or the lean), stays. Applied where a level
+ * is sent, so a pick moved to Fable (a model switch, a reopened chat, a subagent) is caught too, and a request routed
+ * off Fable keeps its max. `judgeSaidMax`: a judge answered max for this level (Pick.said, Decision.verdict).
+ */
+export function sentOn(modelId: string, effort: Effort, judgeSaidMax: boolean): Effort {
+  return effort === 'max' && judgeSaidMax && /fable-5-2/.test(modelId) ? 'xhigh' : effort
 }
 
 /** The verdict's effort leaned by the person's effortBias, never below the floor Jev's Nouls set. */

@@ -144,7 +144,7 @@ claude plugin install effortless@effortless-fork
 本体のメイン会話のリクエストを送るたびに、実際に送った effort と、それを誰が決めたかを1行の JSON で書く。中身が前と同じなら書かない。書けなかったときは黙って捨て、リクエストは止めない（次のリクエストでまた書く）。`settings.json` は書かない。subagent のリクエストは書かない。
 
 ```json
-{"session_id":"7f3c…","effort":"low","auto":true,"by":"jev","at":1794814304}
+{"session_id":"7f3c…","effort":"low","auto":true,"by":"jev","said":"low","at":1794814304}
 ```
 
 | フィールド | 中身 |
@@ -153,6 +153,7 @@ claude plugin install effortless@effortless-fork
 | `effort` | そのリクエストが実際に出た effort（`low`〜`max`）。effort を持たないモデル（Haiku）では `null` |
 | `auto` | Auto が決めた値なら `true`（`by` が `jev`・`haiku`・`rule`・`phase`）。それ以外は `false` |
 | `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼の決まり）、`phase`（段階の表）、`manual`（アプリの effort やボタンで本人が選んだ）、`named`（メッセージで水準を指定した）、`skill`（スキルの設定欄の effort）、`app`（mod は書き換えず、アプリの effort がそのまま出た。Auto off も含む） |
+| `said` | `by` が `jev`・`haiku` のときだけ。判定役自身の答え（寄せ・Min・Max を掛ける前）。開き直したチャットが、判定役が max と答えたのか、Min が上げた max なのかを知るため（Fable 5.2 では前者だけ xhigh で送る）。EFR-14 より前のファイルには無い |
 | `at` | 書いた時刻（unix 秒）。値が変わったときだけ進む |
 
 ターンの途中で区切りの無いリクエストは、そのターンの水準を引き継ぐので、`by` も引き継ぐ。ステータスライン側は、`session_id` が一致したときだけこの値を使い、ファイルが無い・読めない・JSON が壊れているときは入力 JSON の `effort.level` に戻す。
@@ -161,7 +162,7 @@ claude plugin install effortless@effortless-fork
 
 Auto がメッセージの水準を決めるたびに、その判定を1行の JSON で書き足す（EFR-13）。中身は `hooks/judge-core.ts` の `DecisionEvent` そのもので、水準・確率・かかった時間・トークン数だけを持つ。メッセージ・会話の文・キーは書かない。
 
-置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットの読み込みごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>-<読み込んだ時刻のミリ秒>.jsonl`。設定の保存・更新・`/reload-plugins` で plugin が読み込み直されると、同じチャットでも次のファイルに移る。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。
+置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットの読み込みごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>-<読み込んだ時刻のミリ秒>.jsonl`。設定の保存・更新・`/reload-plugins` で plugin が読み込み直されると、同じチャットでも次のファイルに移る。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。`tools/codex-window.ts --resume` はこのファイルを読み、再開したスレッドの水準を判定役が選んだかどうかを知る（判定役の max なら、引き継がずに xhigh にするため）。
 
 ```json
 {"v":1,"harness":"claude-code","session":"7f3c…","at":1796300000,"decided":"high","by":"jev","auto":true,"judge":{"ms":240,"tokens":530,"jev":{"choice":"high","sure":0.82,"continues_work":0.1,"needs_lookup":0.9,"p":{"low":0,"medium":0.12,"high":0.82,"xhigh":0.06,"max":0}},"leaned":"high","bounded":"high","capped":"high"}}
@@ -174,7 +175,7 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 | `decided` | 決めた水準（`low`〜`max`）。判定役が答えず何も変えなかったときは `null` |
 | `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
 | `auto` | `named` と `none` 以外は `true` |
-| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
+| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準（Fable 5.2 へ xhigh で送ったときも、ここは判定役の max のまま。送った水準は state の `effort` に出る）、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
 
 書き方の決まりは次のとおり。
 
@@ -266,9 +267,14 @@ weighted cost in all: 553722, per typed prompt: 27686
 | --- | --- |
 | 「Use high effort」「max effort」のように水準を名指し | その水準（判定役は呼ばない） |
 | 段階の中（段階の表のスキルが読まれた後） | その段階の水準（判定役は呼ばない）。相づちも同じ |
-| 「ok」「はい」「続けて」などの相づち | セッションの effort（判定役は呼ばない）。ただし Claude の直前の返答が質問で終わっていたときは、相づちでも Haiku が決める |
+| 「ok」「はい」「続けて」などの相づち | セッションの effort（判定役は呼ばない）。ただし Claude の直前の返答が質問で終わっていたときは、相づちでも判定役が決める |
 | 「ありがとう」だけ | low |
-| それ以外 | Haiku が決めた水準（約1秒待つ） |
+| それ以外 | 判定役が決めた水準。設定 `judge` が `jev`、または `auto` で TypeSafe の鍵があるときは Jev が答える（0.2秒ほど）。Jev が落ちた・3秒で答えない・読めない答えを返したときだけ Haiku が代わる。`haiku`（既定）なら Haiku が答える（約1秒待つ） |
+
+判定役が max を選ぶのは、人の手を離れて解かせる難しい仕事で、エッジケースの見落としが高くつくもの（脆弱性探し、データを消す・送る・お金を動かす処理を端から端まで作って確かめる仕事、証明や数式の正しさ）と、いちばん深い水準を頼まれたときだけ（EFR-13 の案A・E）。max については次の2つも決まっている。
+
+- 判定役の max は引き継がない。作業の続きで今の水準を引き継ぐ床は xhigh まで。判定役が決めなかったターン（subagent の完了の知らせ、開き直したチャットの最初のターン、`/compact` などアプリのコマンド、判定役が答えなかったメッセージ）でも、前に判定役が選んだ max は xhigh にする（Auto が off のときは何もしない）。max になるのは、そのメッセージで判定役が選んだときだけ（案C）
+- Fable 5.2 へ送るリクエストでは、判定役自身が max と答えた水準を xhigh で送る。設定の Min が max でも同じ。モデルを Fable 5.2 に変えた後、ターンの途中で Fable 5.2 に切り替わったリクエスト、subagent も同じ。安いモデルへ振り分けたリクエストは振り分け先のモデルで決まる。名指しの max（「max effort」）と、判定役の low〜xhigh を設定の Min や寄せ（effortBias）が max に上げたものは max のまま。開き直したチャットの最初のターンは、判定役自身の答えが記録に無いので、Min が max なら max のまま（案D）
 
 ### 区切りと段階（EFR-6）
 
@@ -303,7 +309,7 @@ effortless は、選んだ effort をすべてのリクエストに付けて送�
 | Update のカードが出た | 上流 HeyCubit の新しい版の知らせ。押しても `claude plugin update` が「already at the latest version」で終わるので中身は変わらない（CLI で確かめた）。カードには「Installed. Open a new chat…」と出る見込み（コードから読んだ動きで、カードは試していない）。「Later」で閉じる。24時間後にまた出るので、そのたびに閉じる |
 | `/effort` で自分で変えた | Auto が切れ、以後のチャットでも切れたまま。`/effortless auto` で戻す |
 | subagent の effort | 既定（Helpers off）では書き換えない。アプリの値のまま |
-| subagent の完了の知らせで始まるターン | 段階の中なら段階の水準、そうでなければ直前に選んだ effort で送られる（入力が無いので判定役は呼ばない） |
+| subagent の完了の知らせで始まるターン | 段階の中なら段階の水準、そうでなければ直前に選んだ effort で送られる（入力が無いので判定役は呼ばない）。ただし判定役が選んだ max は xhigh にする |
 | work board のエージェント | user スコープに入れると、エージェントのチャットでも effortless が動き、最初のリクエストの effort を書き換える |
 
 ## 7. 既知の問題（導入の妨げになるか）

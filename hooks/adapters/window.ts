@@ -3,7 +3,7 @@
 // Every harness here keeps a level once it is set (Codex for the thread's later turns, ACP agents for the session),
 // so a level is sent only when it differs from the one in use, and a return to the base is sent as the level itself.
 // Pure: no file, process or network here, so Node's type stripping runs it and the tests reach every branch.
-import { contextFrom, EFFORTS } from '../judge-core.ts'
+import { contextFrom, EFFORTS, sentOn } from '../judge-core.ts'
 import type { AppliedEvent, AppliedLevel, Decision, DecisionInput, Effort, Harness, JudgeSettings } from '../judge-core.ts'
 
 /** The thread as the window client knows it. */
@@ -41,7 +41,8 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     typed,
     context: contextFrom(t.messages),
     current: { model: 'opus', effort },
-    sessionEffort: effort,
+    // A go-ahead keeps the level in use, but not a max a judge picked (EFR-13 案C); a Min of max keeps it.
+    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && settings.floor !== 'max' ? 'xhigh' : effort,
     settings: { ...settings, withModel: false },
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,
@@ -62,11 +63,44 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
   return { effort: d.effort }
 }
 
-/** What to send and who chose it. A level the model does not offer changes nothing and names nobody. */
-export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
-  const carry = override(t, d)
-  const by = carry.effort || d.effort === t.effort ? chooser(d) : undefined
-  return by ? { carry, by } : { carry }
+/**
+ * What to send and who chose it. A level the model does not offer changes nothing and names nobody. A judge's max goes
+ * to Fable 5.2 as xhigh, also with a Min of max; one only the person's settings raised to max stays (sentOn, EFR-13 案D). When no level of this message's
+ * goes out (no judge answered, or the model does not offer the one judged), the level in use stays, but not a judge's
+ * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max.
+ */
+export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'verdict'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
+  const effort = d.effort && sentOn(t.model, d.effort, (d.by === 'jev' || d.by === 'haiku') && d.verdict?.effort === 'max')
+  const carry = override(t, { effort })
+  const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
+  if (by) return { carry, by }
+  const drop = dropMax(t, floor)
+  return drop.effort ? { carry: drop, by: 'rule' } : { carry: {} }
+}
+
+/**
+ * Where a judge's max goes when no judge chose it again (EFR-13 案C): xhigh, or, on a model that does not offer xhigh,
+ * the highest level below max it offers; never under the Min (floor), so a Min of max keeps it. Nothing for any other
+ * level, or when no such level is offered.
+ */
+function dropMax(t: WindowThread, floor: Effort): { effort?: Effort } {
+  if (t.effort !== 'max' || (t.by !== 'jev' && t.by !== 'haiku')) return {}
+  for (const effort of EFFORTS.slice(EFFORTS.indexOf(floor), EFFORTS.indexOf('max')).reverse()) {
+    const o = override(t, { effort })
+    if (o.effort) return o
+  }
+  return {}
+}
+
+/**
+ * The thread after the harness said what level the turn ran at. A level other than the one sent is what runs now, the
+ * app's; but when it is the level in use before the turn (the harness refused the set) and a judge chose that one, it
+ * stays the judge's, so its max is lowered again on the next message (EFR-13 案C).
+ */
+export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel | null): WindowThread {
+  if (ran === t.effort) return t
+  const judged = ran === before.effort && (before.by === 'jev' || before.by === 'haiku')
+  return { ...t, effort: ran, by: judged ? before.by : 'app' }
 }
 
 /**
@@ -75,6 +109,15 @@ export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>): {
  */
 export function restore(t: WindowThread): { effort?: string } {
   return t.base && t.effort !== t.base && t.levels[t.model]?.includes(t.base) ? { effort: t.base } : {}
+}
+
+/**
+ * Who chose the level after Auto off (restore): the app, when its base is in use; when the base could not be sent (none,
+ * or one the model does not list), the level stays with whoever chose it, so a judge's max is still lowered once Auto
+ * is back on (EFR-13 案C).
+ */
+export function restoredBy(t: WindowThread, carry: { effort?: string }): AppliedEvent['by'] | undefined {
+  return carry.effort || t.effort === t.base ? 'app' : undefined
 }
 
 /** The window client's own commands. /effort <level> is the person's pick: it wins over the judge (decision 3). */

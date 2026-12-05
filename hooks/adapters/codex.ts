@@ -44,6 +44,35 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
 }
 
 /**
+ * A resumed thread as this client left it. threadFrom names the level a thread comes back with the app's; when the
+ * record's last level for this thread (a decision for a turn that started, or an applied level) is that level and a
+ * judge chose it, it is the
+ * judge's again, so a judge's max is not carried on after --resume as if the app had set it (EFR-13 案C). `log`: the
+ * record's text (window-judge.ts record, one event per line).
+ */
+export function resumedFrom(t: WindowThread, log: string): WindowThread {
+  let last: { level: string; by: string } | undefined
+  let ran: typeof last // the last applied entry's level and chooser
+  for (const line of log.split('\n')) {
+    if (!line.includes(t.id)) continue
+    try {
+      const e = JSON.parse(line) as { harness?: string; session?: string; turn?: string; by?: string; decided?: string | null; applied?: string | null; reverted?: boolean }
+      if (e.harness !== t.harness || e.session !== t.id || !e.by) continue
+      // A decision for a turn Codex refused carries no turn id (codex-window.ts records it so): it never applied.
+      if (e.decided !== undefined && !e.turn) continue
+      const level = e.decided ?? e.applied
+      if (!level) continue
+      // A level that did not take (reverted) ran at the one in use before: whoever chose that one still did (ranAt).
+      last = e.applied !== undefined && e.reverted && ran?.level === level ? ran : { level, by: e.by }
+      if (e.applied !== undefined) ran = last
+    } catch {
+      // A line cut short: the earlier ones stand.
+    }
+  }
+  return last && last.level === t.effort && (last.by === 'jev' || last.by === 'haiku') ? { ...t, by: last.by } : t
+}
+
+/**
  * The level one turn ran at: the effort of the rollout's turn_context for that turn id (the last one, when Codex wrote
  * several). Codex writes null for a turn run at the model's default (nothing configured or sent): that is `fallback`.
  * undefined when the turn has none yet: an earlier turn's level is never taken for this one.

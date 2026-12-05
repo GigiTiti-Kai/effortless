@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 
 import { EFFORT_OPTION, levelFor, sessionFrom, synced } from '../hooks/adapters/acp.ts'
 import type { ConfigOption } from '../hooks/adapters/acp.ts'
-import { appliedEvent, command, inputFor, judgeable, remember, restore, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -193,7 +193,7 @@ while (true) {
     picked = undefined
   } else if (restoring) {
     carry = restore(t)
-    by = 'app'
+    by = restoredBy(t, carry)
     restoring = false
   } else if (auto && judgeable(t)) {
     const d = await decide(inputFor(t, typed, settings, auto, turn), ports)
@@ -202,13 +202,14 @@ while (true) {
       // Set elsewhere while the judge thought (Auto went off): that pick stands, the late verdict is dropped.
       console.log(`[effortless] ${t.effort} set elsewhere while judging: kept`)
     } else {
-      const p = turnPlan(t, { ...d, effort: levelFor(t, d.effort) })
+      const p = turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, settings.floor)
       carry = p.carry
       by = p.by
-      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: kept ${t.effort}\n`)
+      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: ${p.carry.effort ? `${p.carry.effort}, not the judge's last max` : `kept ${t.effort}`}\n`)
     }
   }
   const wanted = carry.effort
+  const before = t
   const refused = wanted !== undefined && !(await setEffort(wanted))
   // A pick or the base the agent refused goes again before the next message, and the thread stays as it was (its
   // level and who chose it). A refused judged level is recorded as a set that did not take; the next message is judged.
@@ -223,7 +224,7 @@ while (true) {
   t = remember(kept ? t : sent({ ...t, effort: wanted ?? t.effort }, {}, by), 'user', typed)
   if (wanted) console.log(`[effortless] ${ran} (${t.by})`)
   const applied = appliedEvent(t, ran, Date.now(), turn)
-  if (ran !== t.effort) t = { ...t, effort: ran, by: 'app' }
+  t = ranAt(t, before, ran)
   // Recorded once the agent took the prompt: a refused one ran at no level.
   if (await runTurn(typed)) record(applied)
 }
