@@ -1889,7 +1889,7 @@ describe('model-aware effort', () => {
 /** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
 const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
   engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
-  mock.clock(on)
+  const clock = mock.clock(on)
   // What the judge (Haiku) answers next; 'none' is no usable answer.
   const judge = { says: verdict }
   const asked: string[] = []
@@ -1911,7 +1911,7 @@ const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effo
   }
   const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
   const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
-  return { asked, judge, sent, at, typed, done, log: () => written['/x/proof.log'] ?? '' }
+  return { asked, judge, sent, at, typed, done, clock, log: () => written['/x/proof.log'] ?? '' }
 }
 
 describe('max (EFR-13 案C and 案D)', () => {
@@ -2172,21 +2172,35 @@ describe('Min (EFR-15)', () => {
   test('a Min raised mid-chat holds on the next turns', async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5', HIGH)
     on('config.set', (_$, e) => ({ value: e.value }) as never)
+    const setMin = async (value: string) => {
+      await $.command.run({ command: 'effortless', args: 'settings' } as never)
+      const panel = await $.ui.mount({ plugin: 'effortless', surface: 'desktop', ...BAND } as never)
+      // The panel opens again on the card it showed last.
+      if (await panel.find({ key: 'settings-card-effort' })) await panel.press({ key: 'settings-card-effort' })
+      await panel.select({ key: 'settings-floor', value })
+      await panel.press({ key: 'settings-save' })
+      await panel.unmount()
+      // The "Settings saved" card goes after a moment; the panel opens again then.
+      await c.clock.advance(5000)
+    }
     await c.typed('audit the payment code on your own')
     await c.at('t1', 0)
     await c.done('t1')
-    await $.command.run({ command: 'effortless', args: 'settings' } as never)
-    const panel = await $.ui.mount({ plugin: 'effortless', surface: 'desktop', ...BAND } as never)
-    await panel.press({ key: 'settings-card-effort' })
-    await panel.select({ key: 'settings-floor', value: 'max' })
-    await panel.press({ key: 'settings-save' })
-    await panel.unmount()
+    await setMin('max')
     await c.at('notice', 0)
     await c.done('notice')
     c.judge.says = 'none'
     await c.typed('and the refunds too')
     await c.at('t2', 0)
-    expect(c.sent.map(s => s.effort)).toEqual(['high', 'max', 'max'])
+    await c.done('t2')
+    // A level named before the Min went up stays outside it.
+    await setMin('low')
+    await c.typed('low effort: and the fees')
+    await c.at('t3', 0)
+    await c.done('t3')
+    await setMin('max')
+    await c.at('notice2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'max', 'max', 'low', 'low'])
   })
 
   test('a routed prompt keeps Min after a break', { options: { modelAuto: 'on', effortFloor: 'max' } } as never, async ($, on) => {
@@ -2239,6 +2253,7 @@ describe('Min (EFR-15)', () => {
   test('a named level and Auto off stay outside Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5', 'none')
     on('tool.call', () => ({ result: 'ok', isError: false }) as never)
+    on('classic.PostModelSwitch', () => ({}) as never)
     // Auto off: the app's own level goes out, and no pick is made for it.
     await $.command.run({ command: 'effortless', args: 'auto' })
     await c.typed('fix the typo in the README')
@@ -2264,10 +2279,16 @@ describe('Min (EFR-15)', () => {
     await c.done('t4')
     await c.at('carried', 0)
     await c.done('carried')
+    // Auto off and on again, and a switch to Fable 5.2: the named low still holds.
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-fable-5-2' } as never)
+    await c.at('notice2', 0, 'claude-fable-5-2')
+    await c.done('notice2')
     // A go-ahead keeps the app's own level, not the named one (as before EFR-15): the Min holds for it.
     await c.typed('continue')
     await c.at('t5', 0)
-    expect(c.sent.map(s => s.effort)).toEqual(['high', 'low', 'low', 'low', 'low', 'max', 'low', 'max'])
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'low', 'low', 'low', 'low', 'max', 'low', 'low', 'max'])
   })
 })
 
