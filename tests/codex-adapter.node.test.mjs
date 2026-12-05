@@ -123,8 +123,9 @@ test('a go-ahead after a judged max keeps xhigh, not max (EFR-13 案C); after a 
   assert.equal((await decide(inputFor(judged, 'go', { ...settings, floor: 'max' }, true), jev('low'))).effort, 'max')
   const named = ctx(sent(opened, { effort: 'max' }, 'named'))
   const still = await decide(inputFor(named, 'go', settings, true), jev('low'))
-  assert.deepEqual([still.by, still.effort], ['rule', 'max'])
-  assert.deepEqual(turnPlan(named, still).carry, {})
+  // Kept as the person's named level (EFR-15): it stays named, outside Min and Max.
+  assert.deepEqual([still.by, still.effort], ['named', 'max'])
+  assert.deepEqual(turnPlan(named, still), { carry: {}, by: 'named' })
 })
 
 test("no judge answers after a judged max: xhigh goes, by rule (EFR-13 案C); after a named max or with a Min of max nothing is sent", async () => {
@@ -239,6 +240,21 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   const back = resumedFrom(threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'low' }, list, 'medium'), log)
   assert.equal(back.by, 'named')
   assert.deepEqual(turnPlan(back, none, min.floor), { carry: {} })
+  // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
+  for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
+    const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)
+    assert.deepEqual([kept.by, kept.effort, turnPlan(t, kept, min.floor)], ['named', 'low', { carry: {}, by: 'named' }])
+  }
+  const namedMax = await decide(inputFor(ctx(sent(opened, { effort: 'max' }, 'named')), 'go', { ...settings, ceiling: 'high' }, true), down)
+  assert.deepEqual([namedMax.by, namedMax.effort], ['named', 'max'])
+  // A named level the harness ran again after refusing the next set (ranAt) stays named: still outside the Min.
+  const namedLow = sent(opened, { effort: 'low' }, 'named')
+  const refused = ranAt(sent(namedLow, { effort: 'high' }, 'jev'), namedLow, 'low')
+  assert.deepEqual([refused.effort, refused.by, turnPlan(refused, none, min.floor)], ['low', 'named', { carry: {} }])
+  // A level this message names that the model does not offer: nothing is sent, and the Min does not act on it.
+  const noLow = { ...opened, levels: { ...opened.levels, 'gpt-6.2-sol': ['medium', 'high', 'xhigh', 'max'] } }
+  const lowNamed = await decide(inputFor(noLow, 'low effort: rename the helper', { ...settings, floor: 'high' }, true), down)
+  assert.deepEqual([lowNamed.by, turnPlan(noLow, lowNamed, 'high')], ['named', { carry: {} }])
   // A go-ahead goes out within Max too.
   const capped = await decide(inputFor(ctx(sent(opened, { effort: 'high' }, 'jev')), 'go', { ...settings, ceiling: 'medium' }, true), down)
   assert.deepEqual([capped.by, capped.effort], ['rule', 'medium'])

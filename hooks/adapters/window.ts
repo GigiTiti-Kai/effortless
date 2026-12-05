@@ -47,6 +47,7 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,
     manual: t.by === 'manual',
+    named: t.by === 'named',
     harness: t.harness,
     session: t.id,
     ...(turn !== undefined ? { turn } : {}),
@@ -68,7 +69,7 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
  * to Fable 5.2 as xhigh, also with a Min of max; one only the person's settings raised to max stays (sentOn, EFR-13 案D). When no level of this message's
  * goes out (no judge answered, or the model does not offer the one judged), the level in use stays, but not a judge's
  * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max; nor a level under the Min: it goes up to the
- * Min, by rule (EFR-15).
+ * Min, by rule (EFR-15), unless this message named a level (one the model does not offer): Min stays out of it.
  */
 export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'verdict'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
   const effort = d.effort && sentOn(t.model, d.effort, (d.by === 'jev' || d.by === 'haiku') && d.verdict?.effort === 'max')
@@ -76,7 +77,7 @@ export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'v
   const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
   if (by) return { carry, by }
   const drop = dropMax(t, floor)
-  const fix = drop.effort ? drop : upToMin(t, floor)
+  const fix = drop.effort ? drop : d.by === 'named' ? {} : upToMin(t, floor)
   return fix.effort ? { carry: fix, by: 'rule' } : { carry: {} }
 }
 
@@ -110,12 +111,13 @@ function dropMax(t: WindowThread, floor: Effort): { effort?: Effort } {
 /**
  * The thread after the harness said what level the turn ran at. A level other than the one sent is what runs now, the
  * app's; but when it is the level in use before the turn (the harness refused the set) and a judge chose that one, it
- * stays the judge's, so its max is lowered again on the next message (EFR-13 案C).
+ * stays the judge's, so its max is lowered again on the next message (EFR-13 案C); one the person named stays theirs,
+ * so it stays outside the Min (EFR-15).
  */
 export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel | null): WindowThread {
   if (ran === t.effort) return t
-  const judged = ran === before.effort && (before.by === 'jev' || before.by === 'haiku')
-  return { ...t, effort: ran, by: judged ? before.by : 'app' }
+  const kept = ran === before.effort && (before.by === 'jev' || before.by === 'haiku' || before.by === 'named')
+  return { ...t, effort: ran, by: kept ? before.by : 'app' }
 }
 
 /**

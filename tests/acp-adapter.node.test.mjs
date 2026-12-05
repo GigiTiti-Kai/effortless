@@ -61,6 +61,10 @@ test("Min holds for a go-ahead and when no judge answers (EFR-15): the agent's l
     for (const typed of ['now migrate the refunds table', 'go']) {
       const d = await decide(inputFor(t, typed, { ...settings, floor: min }, true), down)
       assert.deepEqual(turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, min), { carry: { effort: to }, by: 'rule' })
+      // After a named level, neither raises it: it stays the person's.
+      const named = sent(t, {}, 'named')
+      const n = await decide(inputFor(named, typed, { ...settings, floor: min }, true), down)
+      assert.deepEqual(turnPlan(named, { ...n, effort: levelFor(named, n.effort) }, min).carry, {})
     }
   }
 })

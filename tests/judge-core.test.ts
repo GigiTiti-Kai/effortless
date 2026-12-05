@@ -189,6 +189,9 @@ describe('judge core: the rules before the judge', () => {
     // The session effort within Min and Max (EFR-15).
     expect((await decide(input({ typed: 'ok', sessionEffort: 'medium', settings: { ...input().settings, floor: 'max' } }), p)).effort).toBe('max')
     expect((await decide(input({ typed: 'ok', sessionEffort: 'xhigh', settings: { ...input().settings, ceiling: 'medium' } }), p)).effort).toBe('medium')
+    // A named level in use is kept as it is, past Min and Max (a window client's thread, EFR-15).
+    const kept = await decide(input({ typed: 'ok', sessionEffort: 'low', named: true, settings: { ...input().settings, floor: 'max' } }), p)
+    expect([kept.by, kept.effort]).toEqual(['named', 'low'])
     // Save mode caps how far Min raises it, never the session's own.
     const saving = { ...input().settings, floor: 'high' as const, saving: true }
     expect((await decide(input({ typed: 'ok', sessionEffort: 'low', settings: saving }), p)).effort).toBe('medium')

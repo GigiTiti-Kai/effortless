@@ -2238,6 +2238,7 @@ describe('Min (EFR-15)', () => {
 
   test('a named level and Auto off stay outside Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5', 'none')
+    on('tool.call', () => ({ result: 'ok', isError: false }) as never)
     // Auto off: the app's own level goes out, and no pick is made for it.
     await $.command.run({ command: 'effortless', args: 'auto' })
     await c.typed('fix the typo in the README')
@@ -2245,11 +2246,28 @@ describe('Min (EFR-15)', () => {
     await c.done('t1')
     expect(c.log()).not.toContain('under your Min')
     await $.command.run({ command: 'effortless', args: 'auto' })
+    // A named low holds after a break, on a turn nobody typed and for a message no judge answers.
     await c.typed('low effort: and the other typo')
     await c.at('t2', 0)
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t2', 1)
     await c.done('t2')
     await c.at('notice', 0)
-    expect(c.sent.map(s => s.effort)).toEqual(['high', 'low', 'low'])
+    await c.done('notice')
+    await c.typed('and the third one')
+    await c.at('t3', 0)
+    await c.done('t3')
+    // One typed mid-turn runs its own turn at it.
+    await c.typed('max effort: audit the payment code')
+    await c.at('t4', 0)
+    await $.prompt.submit({ text: 'low effort: no, keep it quick', wait: false, origin: { kind: 'composer' }, turnId: 't4' } as never)
+    await c.done('t4')
+    await c.at('carried', 0)
+    await c.done('carried')
+    // A go-ahead keeps the app's own level, not the named one (as before EFR-15): the Min holds for it.
+    await c.typed('continue')
+    await c.at('t5', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'low', 'low', 'low', 'low', 'max', 'low', 'max'])
   })
 })
 
