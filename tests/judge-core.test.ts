@@ -143,14 +143,13 @@ describe('judge core: max (EFR-13 案C and 案D)', () => {
     expect(picked.effort).toBe('max')
   })
 
-  test("sentOn: a judge's max goes to Fable 5.2 as xhigh; a named max, a Min of max, Fable 5.1 and other models keep it", () => {
-    expect(sentOn('claude-fable-5-2', 'max', true, 'low')).toBe('xhigh')
-    expect(sentOn('anthropic:claude-fable-5-2', 'max', true, 'low')).toBe('xhigh')
-    expect(sentOn('claude-fable-5-2', 'max', false, 'low')).toBe('max')
-    expect(sentOn('claude-fable-5-2', 'max', true, 'max')).toBe('max')
-    expect(sentOn('claude-fable-5-1', 'max', true, 'low')).toBe('max')
-    expect(sentOn('claude-opus-5-5', 'max', true, 'low')).toBe('max')
-    expect(sentOn('claude-fable-5-2', 'xhigh', true, 'low')).toBe('xhigh')
+  test("sentOn: a max a judge answered goes to Fable 5.2 as xhigh, whatever the Min; a named max, one the settings made, Fable 5.1 and other models keep it", () => {
+    expect(sentOn('claude-fable-5-2', 'max', true)).toBe('xhigh')
+    expect(sentOn('anthropic:claude-fable-5-2', 'max', true)).toBe('xhigh')
+    expect(sentOn('claude-fable-5-2', 'max', false)).toBe('max')
+    expect(sentOn('claude-fable-5-1', 'max', true)).toBe('max')
+    expect(sentOn('claude-opus-5-5', 'max', true)).toBe('max')
+    expect(sentOn('claude-fable-5-2', 'xhigh', true)).toBe('xhigh')
   })
 
   test('the core decides a max on Fable as on any model and records it: the harness lowers it where it sends', async () => {

@@ -1958,12 +1958,19 @@ describe('max (EFR-13 案C and 案D)', () => {
     expect(c.asked.length).toBe(1)
   })
 
-  test("a fallback to Fable 5.2 in the middle of a turn at a judge's max: that request goes as xhigh, the Opus one at max", async ($, on) => {
+  test("a fallback to Fable 5.2 in the middle of a turn at a judge's max: that request goes as xhigh, the Opus one at max, and debug says so", async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5')
     await c.typed('audit the payment code on your own')
     await c.at('t1', 0)
     await c.at('t1', 1, 'claude-fable-5-2')
     expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max', 'claude-fable-5-2 xhigh'])
+    const debug = String((await $.command.run({ command: 'effortless', args: 'debug' })).text)
+    expect(debug).toContain('sent claude-fable-5-2 at xhigh')
+    expect(c.log()).toContain('request 1: the model changed mid-turn (claude-opus-5-5 -> claude-fable-5-2), xhigh goes out')
+    // Back on Opus with no break: the level the Fable request took holds.
+    await c.at('t1', 2)
+    expect(c.sent.at(-1)?.effort).toBe('max')
+    expect(String((await $.command.run({ command: 'effortless', args: 'debug' })).text)).toContain('sent claude-opus-5-5 at max')
   })
 
   test("a judged max whose turn sent no request does not mark the next turn as judged: a notice after it runs at xhigh", async ($, on) => {
@@ -2032,6 +2039,32 @@ describe('max (EFR-13 案C and 案D)', () => {
     await c.done('t1')
     await c.at('notice', 0)
     expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max', 'claude-opus-5-5 xhigh'])
+  })
+
+  test("on Fable 5.2 with a Min of max, a max the judge answered goes out at xhigh; a named max at max (EFR-13 案D)", { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-fable-5-2')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('max effort: audit the refunds too')
+    await c.at('t2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['xhigh', 'max'])
+    expect(c.asked.length).toBe(1)
+  })
+
+  test("on Fable 5.2 with a Min of max, a lower answer the Min raises to max goes out at max, the level the person set", { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-fable-5-2', '{"model":"opus","effort":"high","why":"audit"}')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max'])
+  })
+
+  test("with Helpers on and a Min of max, a max the judge answered for a subagent on Fable 5.2 goes out at xhigh", { options: { helpers: 'on', effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    on('agent.spawn', () => ({ agentId: 'h52m', model: 'claude-fable-5-2' }) as never)
+    await $.agent.spawn({ prompt: 'audit the refunds', description: 'refunds', subagentType: 'general-purpose' } as never)
+    await c.at('t1', 0, 'claude-fable-5-2', 'h52m')
+    expect(c.sent.map(s => s.effort)).toEqual(['xhigh'])
   })
 
   test('with Helpers on, a Min of max holds for a subagent on Fable 5.2', { options: { helpers: 'on', effortFloor: 'max' } } as never, async ($, on) => {

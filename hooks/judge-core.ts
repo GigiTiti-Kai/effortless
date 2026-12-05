@@ -239,13 +239,14 @@ export function jevFloor(effort: Effort, current: Effort | undefined, continuesW
 }
 
 /**
- * The level a request goes out at on the model it goes to: on Fable 5.2 a max a judge picked (Jev, or Haiku standing
- * in) goes as xhigh; a max the person named or set as their Min stays (EFR-13 案D: Anthropic keeps Fable 5.2's max for
- * rare work). Applied where a level is sent, so a pick moved to Fable (a model switch, a reopened chat, a subagent) is
- * caught too, and a request routed off Fable keeps its max.
+ * The level a request goes out at on the model it goes to: on Fable 5.2 a max a judge answered (Jev, or Haiku standing
+ * in) goes as xhigh, whatever the person's Min (EFR-13 案D: Anthropic keeps Fable 5.2's max for rare work). A max the
+ * person named, or one only their settings made (a lower answer raised by Min or the lean), stays. Applied where a level
+ * is sent, so a pick moved to Fable (a model switch, a reopened chat, a subagent) is caught too, and a request routed
+ * off Fable keeps its max. `judgeSaidMax`: a judge answered max for this level (Pick.said, Decision.verdict).
  */
-export function sentOn(modelId: string, effort: Effort, judged: boolean, floor: Effort): Effort {
-  return effort === 'max' && judged && floor !== 'max' && /fable-5-2/.test(modelId) ? 'xhigh' : effort
+export function sentOn(modelId: string, effort: Effort, judgeSaidMax: boolean): Effort {
+  return effort === 'max' && judgeSaidMax && /fable-5-2/.test(modelId) ? 'xhigh' : effort
 }
 
 /** The verdict's effort leaned by the person's effortBias, never below the floor Jev's Nouls set. */

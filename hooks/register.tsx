@@ -497,7 +497,7 @@ async function decideCarried($: EngineInterface) {
   await afterJev($, d.by === 'jev')
   const verdict = d.verdict
   await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, d.event.judge?.ms ?? 0, d.event.judge?.tokens ?? 0)
-  if (verdict && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why })
+  if (verdict && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why, said: verdict.effort })
   if (verdict && d.effort) judgedThisTurn = true
   void proof($, `turn started by a message typed mid-turn: ${verdict ? `judged by ${verdict.by}: ${verdict.effort}` : 'no verdict'}`)
 }
@@ -1098,6 +1098,10 @@ let sentNow: Effort | undefined
 // Who set the level sentNow holds: a pick's own `by`, 'skill' for a skill's own effort, 'app' when the app's went out.
 type AppliedBy = Pick['by'] | 'skill' | 'app'
 let sentBy: AppliedBy | undefined
+// The model the level in force was taken on: a request on another model takes its own level (goesOutAt).
+let sentModel: string | undefined
+/** A judge answered max for this pick: on Fable 5.2 it goes as xhigh (sentOn, EFR-13 案D). */
+const judgeSaidMax = (p: Pick) => (p.by === 'jev' || p.by === 'haiku') && p.said === 'max'
 const AUTO_BY: readonly AppliedBy[] = ['jev', 'haiku', 'rule', 'phase']
 let appliedWritten = ''
 /**
@@ -1139,6 +1143,8 @@ async function lastApplied($: EngineInterface): Promise<Pick | null> {
   const s = config
   // A named level runs past Min, Max and save mode, as when it was typed; Auto's own levels stay within them.
   const effort = by === 'named' ? (a.effort as Effort) : capped(bounded(a.effort as Effort, s.floor, s.ceiling), (await read($, saveUntil)) !== null)
+  // The file does not say what the judge itself answered (Pick.said): a max it brings back is not taken for the judge's
+  // own on Fable 5.2 (sentOn), so with a Min of max it stays max; without one it is not carried on (dropCarriedMax).
   return { model: await sessionModel($), effort, why: 'the level this chat was on', by }
 }
 // The break since the last main-chat request, if any (see sentNow). A forked skill runs apart and is none (measured).
@@ -1146,7 +1152,9 @@ let breakSince: false | 'typed' | 'skill' | 'toolsearch' = false
 /** The effort a main-chat request carrying `carried` goes out at (see sentNow). */
 function goesOutAt(index: number, carried: unknown, model: string): Effort | undefined {
   const isBreak = breakSince && !(breakSince === 'toolsearch' && keyOf(model) === 'fable')
-  if (index > 0 && sentNow && !isBreak) return sentNow
+  // shortcut: a request on another model than the one the level in force was taken on (a fallback mid-turn) is taken to
+  // carry its own level, as after a break; not measured. Check with /effortless debug on a turn that falls back.
+  if (index > 0 && sentNow && !isBreak && model === sentModel) return sentNow
   return EFFORTS.includes(carried as Effort) ? (carried as Effort) : undefined
 }
 // The phase of the chat (config.phases): set by a skill the table has, until another of its skills or a new chat. Other
@@ -2378,7 +2386,7 @@ let savedLoaded = false
 // What session.start's read of the saved settings gives when it fails (not the same as nothing saved).
 const UNREAD = Symbol('unread')
 /**
- * The Min a judge's max is lowered against (dropCarriedMax, sentOn). Until the saved settings are read, a Min of max
+ * The Min a judge's max is lowered against when it is not carried on (dropCarriedMax). Until the saved settings are read, a Min of max
  * saved there is not known: nothing is lowered then, as before EFR-13, rather than going below it (EFR-14).
  */
 const lowerFloor = (): Effort => (savedLoaded ? config.floor : 'max')
@@ -3738,8 +3746,8 @@ async function agentCost($: EngineInterface, id: string, cost: number) {
 // Effort for helpers: the effort the judge picked for each subagent, by its id. A subagent's first request can come
 // before its spawn resolves with the id (seen 2026-10-10), so a pick waits under the spawn's description and type
 // until a request from an unknown subagent claims it through $.agent.list().
-const helperPicks = new Map<string, Effort>()
-let helperWaiting: { description: string; type: string; parentId?: string; effort: Effort }[] = []
+const helperPicks = new Map<string, { effort: Effort; said?: Effort }>()
+let helperWaiting: { description: string; type: string; parentId?: string; effort: Effort; said?: Effort }[] = []
 
 /** What the judge reads for a subagent: its task, said to be one, so it judges the subagent's work. */
 export function helperQuestion(prompt: string, type: string): string {
@@ -3755,11 +3763,11 @@ async function helperEffort($: EngineInterface, prompt: string, type: string): P
   const saving = (await read($, saveUntil)) !== null
   const leaned = leanedVerdict(verdict, config.bias)
   const effort = capped(bounded(leaned, helperFloor(config.floor, config.ceiling), config.ceiling), saving)
-  return { ...verdict, effort, why: effort !== leaned && EFFORTS.indexOf(leaned) < EFFORTS.indexOf(effort) ? `${verdict.why} (helpers start at medium)` : verdict.why }
+  return { ...verdict, effort, said: verdict.effort, why: effort !== leaned && EFFORTS.indexOf(leaned) < EFFORTS.indexOf(effort) ? `${verdict.why} (helpers start at medium)` : verdict.why }
 }
 
 /** The effort picked for this subagent, claiming a waiting pick the first time its id is seen. */
-async function helperEffortOf($: EngineInterface, id: string): Promise<Effort | undefined> {
+async function helperEffortOf($: EngineInterface, id: string): Promise<{ effort: Effort; said?: Effort } | undefined> {
   const known = helperPicks.get(id)
   if (known || helperWaiting.length === 0) return known
   const info = (await $.agent.list().catch(() => [])).find(a => a.id === id)
@@ -3767,8 +3775,9 @@ async function helperEffortOf($: EngineInterface, id: string): Promise<Effort | 
   const match = helperWaiting.find(w => w.description === info.description && w.type === info.type && w.parentId === info.parentId)
   if (!match) return undefined
   helperWaiting = helperWaiting.filter(w => w !== match)
-  helperPicks.set(id, match.effort)
-  return match.effort
+  const picked = { effort: match.effort, said: match.said }
+  helperPicks.set(id, picked)
+  return picked
 }
 
 /** Counts one request of a helper the judge steered, for /effortless stats. */
@@ -4289,7 +4298,7 @@ Saved to ${out}.md and .json` }
         if (verdict) {
           // Effort follows the verdict at once, when Auto is on for effort. The model stays: switching it
           // reloads the context, so with Auto on for model it is only suggested.
-          if (wantsEffort && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why })
+          if (wantsEffort && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why, said: verdict.effort })
           if (wantsEffort && d.effort) judgedThisTurn = true
           // A prompt the judge calls simple runs on a cheaper model.
           {
@@ -4347,7 +4356,7 @@ Saved to ${out}.md and .json` }
   on('turn.step', async function* ($, e, next) {
     // Any request can come before session.start has read the saved settings (measured on 2.1.330), or while it is still
     // reading them, or after a reload without one: read them as it does, so a Min or Max saved in the panel holds for it
-    // too (lastApplied, dropCarriedMax, sentOn). Only while no read succeeds is the Min unknown (lowerFloor).
+    // too (lastApplied, dropCarriedMax). Only while no read succeeds is the Min unknown (lowerFloor).
     if (!savedLoaded) await loadSaved($)
     // Every main-conversation response, whatever its effort, keeps the cache warm for its lifetime from now.
     const send = async function* (request: typeof e, by: AppliedBy = 'app') {
@@ -4356,7 +4365,9 @@ Saved to ${out}.md and .json` }
         const out = goesOutAt(e.index, request.effort, request.model)
         // A request that keeps the level in force (no break since the last) keeps who set it; any other takes `by`.
         const isBreak = breakSince && !(breakSince === 'toolsearch' && keyOf(request.model) === 'fable')
-        if (!(e.index > 0 && sentNow && !isBreak && sentBy)) sentBy = by
+        const keeps = e.index > 0 && sentNow && !isBreak && request.model === sentModel
+        if (!(keeps && sentBy)) sentBy = by
+        if (e.index > 0 && sentNow && !isBreak && request.model !== sentModel) void proof($, `request ${e.index}: the model changed mid-turn (${sentModel} -> ${request.model}), ${out ?? 'none'} goes out`)
         if (e.index > 0 && breakSince) {
           const what = breakSince === 'skill' ? 'a skill was loaded' : breakSince === 'typed' ? 'a message was typed' : 'ToolSearch ran'
           const noBreak = breakSince === 'toolsearch' && keyOf(request.model) === 'fable'
@@ -4365,6 +4376,7 @@ Saved to ${out}.md and .json` }
         }
         breakSince = false
         sentNow = out
+        sentModel = request.model
         sentByTurn.set(e.turnId, sentNow ?? null)
         lastRequest = { index: e.index, appModel: e.model, appEffort: e.effort, model: request.model, effort: sentNow ?? request.effort, at: Date.now() }
         if (e.index === 0 && request.effort !== e.effort) void proof($, `request ${e.index} (${request.model}): effort ${e.effort ?? 'none'} -> ${request.effort ?? 'none'} sent`)
@@ -4449,7 +4461,7 @@ Saved to ${out}.md and .json` }
     if (e.agentId !== undefined && config.helpers === 'on' && typeof e.effort === 'string' && keyOf(e.model) !== 'haiku') {
       // The judge picked it before the subagent's model was known: sentOn reads the model it goes to.
       const picked = await helperEffortOf($, e.agentId)
-      const effort = picked && sentOn(e.model, picked, true, lowerFloor())
+      const effort = picked && sentOn(e.model, picked.effort, picked.said === 'max')
       if (effort) {
         if (e.index === 0) void proof($, `helper ${e.agentId} request 0 (${e.model}): effort ${e.effort} -> ${effort}`)
         const result = yield* send({ ...e, effort })
@@ -4470,14 +4482,14 @@ Saved to ${out}.md and .json` }
     if (e.agentId !== undefined) {
       if (p.by === 'manual' || config.helpers !== 'on') return yield* send(e)
       const floor = helperFloor(config.floor, config.ceiling)
-      const effort = sentOn(e.model, EFFORTS.indexOf(p.effort) < EFFORTS.indexOf(floor) ? floor : p.effort, p.by === 'jev' || p.by === 'haiku', lowerFloor())
+      const effort = sentOn(e.model, EFFORTS.indexOf(p.effort) < EFFORTS.indexOf(floor) ? floor : p.effort, judgeSaidMax(p))
       if (e.index === 0) void proof($, `subagent ${e.agentId} (${e.model}): effort ${e.effort ?? 'none'} -> ${effort}, the turn's`)
       return yield* send({ ...e, effort })
     }
     // Every request carries the pick: the first of a turn and the first after a break take it, the others keep the level
     // in force and ignore it (see sentNow). A pick equal to the app's own effort needs no rewrite at all. A judge's max
     // goes to Fable 5.2 as xhigh (sentOn), whichever way the pick got there.
-    const out = sentOn(e.model, p.effort, p.by === 'jev' || p.by === 'haiku', lowerFloor())
+    const out = sentOn(e.model, p.effort, judgeSaidMax(p))
     const result = yield* send(out !== e.effort ? { ...e, effort: out } : e, p.by)
     // Only requests Auto steered count, at the effort that went out.
     if (p.by !== 'manual' && result.usage && sentNow) {
@@ -4597,12 +4609,12 @@ Saved to ${out}.md and .json` }
     const helper = config.helpers === 'on' && !e.fork && !e.isTeammate && !e.workflow
       ? await helperEffort($, e.prompt, e.subagentType).catch(() => null)
       : null
-    const waiting = helper ? { description: e.description, type: e.subagentType, parentId: e.parentAgentId, effort: helper.effort } : null
+    const waiting = helper ? { description: e.description, type: e.subagentType, parentId: e.parentAgentId, effort: helper.effort, said: helper.said } : null
     if (waiting) helperWaiting = [...helperWaiting, waiting].slice(-20)
     const result = await next(e)
     if (waiting) {
       helperWaiting = helperWaiting.filter(w => w !== waiting)
-      if ('agentId' in result && result.agentId && !helperPicks.has(result.agentId)) helperPicks.set(result.agentId, waiting.effort)
+      if ('agentId' in result && result.agentId && !helperPicks.has(result.agentId)) helperPicks.set(result.agentId, { effort: waiting.effort, said: waiting.said })
       if ('agentId' in result && result.agentId) {
         await update($, saved, old => {
           const t = asSpent(old)

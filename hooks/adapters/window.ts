@@ -65,12 +65,12 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
 
 /**
  * What to send and who chose it. A level the model does not offer changes nothing and names nobody. A judge's max goes
- * to Fable 5.2 as xhigh unless the person's Min (floor) is max (sentOn, EFR-13 案D). When no level of this message's
+ * to Fable 5.2 as xhigh, also with a Min of max; one only the person's settings raised to max stays (sentOn, EFR-13 案D). When no level of this message's
  * goes out (no judge answered, or the model does not offer the one judged), the level in use stays, but not a judge's
  * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max.
  */
-export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
-  const effort = d.effort && sentOn(t.model, d.effort, d.by === 'jev' || d.by === 'haiku', floor)
+export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'verdict'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
+  const effort = d.effort && sentOn(t.model, d.effort, (d.by === 'jev' || d.by === 'haiku') && d.verdict?.effort === 'max')
   const carry = override(t, { effort })
   const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
   if (by) return { carry, by }

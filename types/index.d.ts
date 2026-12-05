@@ -35,6 +35,9 @@ export type Pick = {
   least?: Effort
   /** Haiku only: why a handoff would suit now (a few words), when it said it would. */
   handoff?: string
+  /** Jev or Haiku: the level the judge itself answered, before the person's lean, Min, Max and save mode. A max it
+   * answered goes to Fable 5.2 as xhigh; one the person's settings raised to max does not (EFR-13 案D, sentOn). */
+  said?: Effort
 }
 
 /** What follows a handoff: clear and carry on, clear and wait, or keep the chat and copy it. */

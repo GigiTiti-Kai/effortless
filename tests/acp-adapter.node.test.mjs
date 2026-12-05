@@ -34,16 +34,17 @@ test('Hermes: a judged max is sent; a level outside the core (ultra, none, defau
   for (const level of ['ultra', 'none', 'default']) assert.equal(judgeable(sessionFrom('hermes', 's', hermes(level))), false)
 })
 
-test("Hermes on Fable 5.2: a judged max goes as xhigh; a named max or a Min of max goes as max (EFR-13 案D)", async () => {
+test("Hermes on Fable 5.2: a max Jev answered goes as xhigh, with a Min of max too; a named max, or a lower answer a Min of max raises, goes as max (EFR-13 案D)", async () => {
   const fable = hermes('high').map(o => (o.id === 'model' ? { ...o, currentValue: 'anthropic:claude-fable-5-2' } : o))
   const t = sessionFrom('hermes', 's', fable)
-  const plan = async (typed, s = settings) => {
-    const d = await decide(inputFor(t, typed, s, true), jev('max'))
+  const plan = async (typed, s = settings, said = 'max') => {
+    const d = await decide(inputFor(t, typed, s, true), jev(said))
     return turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, s.floor)
   }
   assert.deepEqual(await plan('audit the payment code on your own'), { carry: { effort: 'xhigh' }, by: 'jev' })
   assert.deepEqual(await plan('max effort: audit the payment code'), { carry: { effort: 'max' }, by: 'named' })
-  assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }), { carry: { effort: 'max' }, by: 'jev' })
+  assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }), { carry: { effort: 'xhigh' }, by: 'jev' })
+  assert.deepEqual(await plan('audit the payment code on your own', { ...settings, floor: 'max' }, 'high'), { carry: { effort: 'max' }, by: 'jev' })
 })
 
 test("Hermes: when no judge answers after a judged max, xhigh is set, by rule (EFR-13 案C)", async () => {
