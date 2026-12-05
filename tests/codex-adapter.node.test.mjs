@@ -291,6 +291,9 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'])).by, 'named')
   const namedOverApp = [line({ applied: 'medium', by: 'app', turn: 't1' }), line({ decided: 'medium', by: 'named', auto: false, turn: 't2' })].join('\n')
   assert.deepEqual(turnPlan(resumedFrom(atMedium, namedOverApp, started(['t1', 'medium'])), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
+  // Nor after another such turn at another level: neither took, so the named low is still the one in use.
+  const twoStopped = [...sameLow.split('\n').slice(0, 2), line({ decided: 'high', by: 'named', auto: false, turn: 't2' }), line({ decided: 'low', by: 'jev', auto: true, turn: 't3' })].join('\n')
+  assert.equal(resumedFrom(atLow, twoStopped, started(['t1', 'low'])).by, 'named')
   // Also when Codex wrote its turn_context (real Codex does for a turn a hook stops, as measured in EFR-12), or with no
   // rollout to tell: a turn the model never answered (no applied level) at the level in use leaves who chose it.
   assert.equal(resumedFrom(atLow, sameLow, started(['t1', 'low'], ['t2', 'low'])).by, 'named')
