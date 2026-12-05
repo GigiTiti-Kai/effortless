@@ -240,6 +240,15 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   const back = resumedFrom(threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'low' }, list, 'medium'), log)
   assert.equal(back.by, 'named')
   assert.deepEqual(turnPlan(back, none, min.floor), { carry: {} })
+  // A record from before this change wrote a go-ahead that kept a named level as rule: it stays named. So does a named
+  // level a later judged turn reverted to when no turn before had an applied level (the named turn got no answer).
+  const atLow = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'low' }, list, 'medium')
+  const oldGo = [...log.split('\n'), line({ decided: 'low', by: 'rule', auto: true, turn: 't2' }), line({ applied: 'low', by: 'rule', turn: 't2' })].join('\n')
+  assert.equal(resumedFrom(atLow, oldGo).by, 'named')
+  const unanswered = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ decided: 'high', by: 'jev', auto: true, turn: 't2' }), line({ applied: 'low', by: 'app', reverted: true, turn: 't2' })].join('\n')
+  assert.equal(resumedFrom(atLow, unanswered).by, 'named')
+  // A judge's choice of the same level is the judge's, as on the thread (sent).
+  assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
   for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
     const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)

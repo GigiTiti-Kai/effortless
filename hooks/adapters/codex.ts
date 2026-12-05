@@ -55,6 +55,7 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
 export function resumedFrom(t: WindowThread, log: string): WindowThread {
   let last: { level: string; by: string } | undefined
   let ran: typeof last // the last applied entry's level and chooser
+  const setBy = new Map<string, NonNullable<typeof last>>() // the last entry that set each level
   for (const line of log.split('\n')) {
     if (!line.includes(t.id)) continue
     try {
@@ -65,8 +66,13 @@ export function resumedFrom(t: WindowThread, log: string): WindowThread {
       const level = e.decided ?? e.applied
       if (!level) continue
       // A level that did not take (reverted) ran at the one in use before: whoever chose that one still did (ranAt).
-      last = e.applied !== undefined && e.reverted && ran?.level === level ? ran : { level, by: e.by }
+      // With no applied entry yet (the turns before were never answered), the last entry that set that level says who.
+      const before = ran ? (ran.level === level ? ran : undefined) : setBy.get(level)
+      const next = e.applied !== undefined && e.reverted && before ? before : { level, by: e.by }
+      // A go-ahead or thanks that kept a named level, written as rule before EFR-15, leaves it named.
+      last = next.by === 'rule' && last?.by === 'named' && last.level === level ? last : next
       if (e.applied !== undefined) ran = last
+      setBy.set(level, last)
     } catch {
       // A line cut short: the earlier ones stand.
     }
