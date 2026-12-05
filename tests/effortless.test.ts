@@ -563,6 +563,22 @@ describe('auto', () => {
     expect(sent[0].effort).toBe('max')
   })
 
+  test("a request other than the chat's first reads the saved settings while no read has succeeded: a fork on Fable 5.2 after a judge's max runs at xhigh", { options: { helpers: 'on' } } as never, async ($, on) => {
+    // Reads: 1 session.start's, 2 the judge's, 3 the first request's (all fail), 4 the fork's (gets them: no Min saved).
+    const { sent } = reopened(on, null, {}, 'claude-opus-5-5', { failAt: [1, 2, 3] })
+    mock.clock(on)
+    judgeSays(on, '{"model":"opus","effort":"max","why":"audit"}')
+    on('agent.spawn', () => ({ agentId: 'fk', model: 'claude-fable-5-2' }) as never)
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'audit the payment code on your own', wait: false, origin: { kind: 'composer' } } as never)
+    await step($, 'medium')
+    await $.agent.spawn({ prompt: 'check the refunds too', description: 'refunds', subagentType: 'fork', fork: true } as never)
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1, agentId: 'fk' } as never)) {
+      // drain
+    }
+    expect(sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-opus-5-5 max', 'claude-fable-5-2 xhigh'])
+  })
+
   test("a message typed while session.start is still reading the saved settings is judged within them: a Min of max", async ($, on) => {
     const { sent, release } = reopened(on, null, { savedSettings: { effortFloor: 'max' } }, 'claude-opus-5-5', { hold: true })
     mock.clock(on)

@@ -4345,6 +4345,10 @@ Saved to ${out}.md and .json` }
   })
 
   on('turn.step', async function* ($, e, next) {
+    // Any request can come before session.start has read the saved settings (measured on 2.1.330), or while it is still
+    // reading them, or after a reload without one: read them as it does, so a Min or Max saved in the panel holds for it
+    // too (lastApplied, dropCarriedMax, sentOn). Only while no read succeeds is the Min unknown (lowerFloor).
+    if (!savedLoaded) await loadSaved($)
     // Every main-conversation response, whatever its effort, keeps the cache warm for its lifetime from now.
     const send = async function* (request: typeof e, by: AppliedBy = 'app') {
       if (e.agentId === undefined) {
@@ -4401,10 +4405,6 @@ Saved to ${out}.md and .json` }
       }
     }
     if (e.agentId === undefined && e.index === 0) {
-      // The first request can come before session.start has read the saved settings (measured on 2.1.330), or while it
-      // is still reading them: read them as it does, so a Min or Max saved in the panel holds for this turn too
-      // (lastApplied, dropCarriedMax, sentOn).
-      if (!savedLoaded) await loadSaved($)
       if (mayReopen) {
         mayReopen = false
         const last = (await read($, pick)) || !(await read($, isAuto)) ? null : await lastApplied($).catch(() => null)
