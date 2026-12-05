@@ -4480,8 +4480,8 @@ Saved to ${out}.md and .json` }
       const to = MODELS.find(m => m.key === routed)!.id
       const picked = await read($, pick)
       // A later request carries the app's own level, which a break makes go out: never under the Min (EFR-15), unless a
-      // skill's own level holds the turn.
-      const own = !skillHold && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
+      // skill's own level holds the turn or the pick is a level named (or picked by hand) outside the Min.
+      const own = !skillHold && (!picked || AUTO_BY.includes(picked.by)) && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
       const effort = e.index === 0 ? (picked?.effort ?? e.effort) : own
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.

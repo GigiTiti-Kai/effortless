@@ -205,7 +205,7 @@ while (true) {
       const p = turnPlan(t, { ...d, effort: levelFor(t, d.effort) }, settings.floor)
       carry = p.carry
       by = p.by
-      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: ${p.carry.effort ? `${p.carry.effort}, ${t.effort === 'max' ? "not the judge's last max" : 'not under your Min'}` : `kept ${t.effort}`}\n`)
+      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: ${p.carry.effort ? `${p.carry.effort}, ${t.effort === 'max' ? "not the judge's last max" : (p.carry.effort === settings.floor ? 'your Min' : `the highest level under your Min (${settings.floor})`)}` : `kept ${t.effort}`}\n`)
     }
   }
   const wanted = carry.effort

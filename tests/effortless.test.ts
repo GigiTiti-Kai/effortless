@@ -2203,6 +2203,10 @@ describe('Min (EFR-15)', () => {
     await $.tool.call({ tool: 'Skill', skill: 'probe-high' } as never)
     await c.at('t1', 2)
     expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['claude-sonnet-5-5 max', 'claude-sonnet-5-5 max', 'claude-sonnet-5-5 high'])
+    // A level named mid-turn stays outside the Min.
+    await $.prompt.submit({ text: 'low effort please', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
+    await c.at('t1', 3)
+    expect(c.sent.at(-1)?.effort).not.toBe('max')
   })
 
   test('save mode caps how far Min raises', { options: { effortFloor: 'high' } } as never, async ($, on) => {
