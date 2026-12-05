@@ -41,7 +41,8 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     typed,
     context: contextFrom(t.messages),
     current: { model: 'opus', effort },
-    sessionEffort: effort,
+    // A go-ahead keeps the level in use, but never a max a judge picked: it is not carried on (EFR-13 案C).
+    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') ? 'xhigh' : effort,
     settings: { ...settings, withModel: false },
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,

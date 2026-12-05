@@ -114,6 +114,18 @@ test('a go-ahead keeps the level after a judged pick, and is judged after the pe
   assert.deepEqual(turnPlan(manual, asked), { carry: { effort: 'low' }, by: 'jev' })
 })
 
+test('a go-ahead after a judged max keeps xhigh, not max (EFR-13 案C); after a named max it keeps max', async () => {
+  const ctx = (t) => remember(remember(t, 'user', 'audit the payment code'), 'assistant', 'Found two issues. Next I will fix them.')
+  const judged = ctx(sent(opened, { effort: 'max' }, 'jev'))
+  const kept = await decide(inputFor(judged, 'go', settings, true), jev('low'))
+  assert.deepEqual([kept.by, kept.effort], ['rule', 'xhigh'])
+  assert.deepEqual(turnPlan(judged, kept), { carry: { effort: 'xhigh' }, by: 'rule' })
+  const named = ctx(sent(opened, { effort: 'max' }, 'named'))
+  const still = await decide(inputFor(named, 'go', settings, true), jev('low'))
+  assert.deepEqual([still.by, still.effort], ['rule', 'max'])
+  assert.deepEqual(turnPlan(named, still).carry, {})
+})
+
 test('Jev down: Haiku stands in; both down: the level is kept and the input still goes', async () => {
   const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), sleep: () => new Promise(() => undefined), now: () => 0 }
   const haiku = await decide(inputFor(opened, 'migrate the auth module to the new store', settings, true), { ...down, askHaiku: async () => ({ text: '{"model":"opus","effort":"xhigh","sure":0.8,"why":"migration"}', tokens: 9 }) })
