@@ -45,7 +45,8 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
 
 /**
  * A resumed thread as this client left it. threadFrom names the level a thread comes back with the app's; when the
- * record's last level for this thread (a decision or an applied level) is that level and a judge chose it, it is the
+ * record's last level for this thread (a decision for a turn that started, or an applied level) is that level and a
+ * judge chose it, it is the
  * judge's again, so a judge's max is not carried on after --resume as if the app had set it (EFR-13 案C). `log`: the
  * record's text (window-judge.ts record, one event per line).
  */
@@ -54,8 +55,10 @@ export function resumedFrom(t: WindowThread, log: string): WindowThread {
   for (const line of log.split('\n')) {
     if (!line.includes(t.id)) continue
     try {
-      const e = JSON.parse(line) as { harness?: string; session?: string; by?: string; decided?: string | null; applied?: string | null }
+      const e = JSON.parse(line) as { harness?: string; session?: string; turn?: string; by?: string; decided?: string | null; applied?: string | null }
       if (e.harness !== t.harness || e.session !== t.id || !e.by) continue
+      // A decision for a turn Codex refused carries no turn id (codex-window.ts records it so): it never applied.
+      if (e.decided !== undefined && !e.turn) continue
       const level = e.decided ?? e.applied
       if (level) last = { level, by: e.by }
     } catch {

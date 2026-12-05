@@ -144,7 +144,8 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
   const resumed = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'max' }, list, 'medium')
   const line = (o) => JSON.stringify({ v: 1, harness: 'codex', session: 'th', at: 1, ...o })
-  const log = [line({ decided: 'max', by: 'jev', auto: true }), line({ applied: 'max', by: 'jev' }), line({ decided: null, by: 'none', auto: false }), 'cut sho'].join('\n')
+  // A decision is recorded with its turn's id once Codex started the turn; one Codex refused has none and never applied.
+  const log = [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'jev', turn: 't1' }), line({ decided: 'high', by: 'jev', auto: true }), line({ decided: null, by: 'none', auto: false, turn: 't3' }), 'cut sho'].join('\n')
   const t = resumedFrom(resumed, log)
   assert.equal(t.by, 'jev')
   const none = await decide(inputFor(t, 'now migrate the refunds table', settings, true), down)
@@ -153,10 +154,12 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   assert.deepEqual([go.by, turnPlan(t, go, settings.floor).carry], ['rule', { effort: 'xhigh' }])
   // The app's own max, a named one, a later level of another source, or another thread's record: the app's, kept.
   assert.equal(resumedFrom(resumed, '').by, 'app')
-  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false })).by, 'app')
-  assert.equal(resumedFrom(resumed, [line({ decided: 'max', by: 'jev', auto: true }), line({ applied: 'max', by: 'manual' })].join('\n')).by, 'app')
-  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true }).replace('"th"', '"other"')).by, 'app')
-  assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true })).by, 'app')
+  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'named', auto: false, turn: 't1' })).by, 'app')
+  assert.equal(resumedFrom(resumed, [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'manual', turn: 't2' })].join('\n')).by, 'app')
+  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }).replace('"th"', '"other"')).by, 'app')
+  assert.equal(resumedFrom({ ...resumed, effort: 'high' }, line({ decided: 'max', by: 'jev', auto: true, turn: 't1' })).by, 'app')
+  // A judge's max for a turn Codex refused never applied: the thread's max is not the judge's.
+  assert.equal(resumedFrom(resumed, line({ decided: 'max', by: 'jev', auto: true })).by, 'app')
 })
 
 test('Jev down: Haiku stands in; both down: the level is kept and the input still goes', async () => {
