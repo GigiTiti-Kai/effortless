@@ -3990,6 +3990,8 @@ export const register: Register = (on, options) => {
       skillHold = null
       heldThisTurn = false
       namedThisTurn = false
+      // A judged message whose turn sent no request does not mark the next turn as judged (dropCarriedMax).
+      judgedThisTurn = false
     }
     // The newest reply's text: its last block carries the warning card (see AssistantMessage).
     if (!e.agentId && e.reason === 'answer') await update($, lastAnswer, () => e.answer.trim())
