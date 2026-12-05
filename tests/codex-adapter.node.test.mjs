@@ -264,8 +264,24 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   // person's level theirs (named, or held when picked by hand).
   const oldResumed = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ applied: 'low', by: 'named', turn: 't1' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't2' }), line({ applied: 'low', by: 'rule', turn: 't2' }), line({ decided: null, by: 'none', auto: false, turn: 't3' }), line({ applied: 'low', by: 'app', turn: 't3' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't4' }), line({ applied: 'low', by: 'rule', turn: 't4' })].join('\n')
   assert.equal(resumedFrom(atLow, oldResumed).by, 'named')
-  const oldHand = [line({ applied: 'low', by: 'manual', turn: 't1' }), line({ applied: 'low', by: 'app', turn: 't2' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't3' }), line({ applied: 'low', by: 'rule', turn: 't3' })].join('\n')
+  const oldHand = [line({ applied: 'low', by: 'manual', turn: 't1' }), line({ decided: null, by: 'none', auto: false, turn: 't2' }), line({ applied: 'low', by: 'app', turn: 't2' }), line({ decided: 'low', by: 'rule', auto: true, turn: 't3' }), line({ applied: 'low', by: 'rule', turn: 't3' })].join('\n')
   assert.deepEqual(['by', 'held'].map(k => resumedFrom(atLow, oldHand)[k]), ['manual', true])
+  // But a turn with no decision ran with Auto off: the base /auto off put back is the app's, as on the thread (restoredBy),
+  // so after --resume the Min holds for it, as it does after /auto on without one.
+  const atMedium = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'medium' }, list, 'medium')
+  const autoOff = [line({ decided: 'medium', by: 'named', auto: false, turn: 't1' }), line({ applied: 'medium', by: 'named', turn: 't1' }), line({ applied: 'medium', by: 'app', turn: 't2' })].join('\n')
+  assert.equal(resumedFrom(atMedium, autoOff).by, 'app')
+  assert.deepEqual(turnPlan(resumedFrom(atMedium, autoOff), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
+  assert.equal(resumedFrom(atLow, [line({ applied: 'low', by: 'manual', turn: 't1' }), line({ applied: 'low', by: 'app', turn: 't2' })].join('\n')).by, 'app')
+  // A later turn that started but never ran (a hook stopped it: no applied level) did not take: the thread came back at
+  // the level applied before it, and whoever chose that one still did.
+  const blocked = [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ applied: 'low', by: 'named', turn: 't1' }), line({ decided: 'high', by: 'named', auto: false, turn: 't2' })].join('\n')
+  assert.equal(resumedFrom(atLow, blocked).by, 'named')
+  assert.deepEqual(turnPlan(resumedFrom(atLow, blocked), none, min.floor), { carry: {} })
+  assert.equal(resumedFrom(atLow, [line({ applied: 'low', by: 'jev', turn: 't1' }), line({ decided: 'high', by: 'named', auto: false, turn: 't2' })].join('\n')).by, 'jev')
+  // With nothing applied, the last entry that set the thread's level; a level no entry set is the app's.
+  assert.equal(resumedFrom(atLow, [line({ decided: 'low', by: 'named', auto: false, turn: 't1' }), line({ decided: 'high', by: 'named', auto: false, turn: 't2' })].join('\n')).by, 'named')
+  assert.equal(resumedFrom(atLow, [line({ applied: 'high', by: 'named', turn: 't1' })].join('\n')).by, 'app')
   // A judge's choice of the same level is the judge's, as on the thread (sent).
   assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
@@ -279,6 +295,12 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   const namedLow = sent(opened, { effort: 'low' }, 'named')
   const refused = ranAt(sent(namedLow, { effort: 'high' }, 'jev'), namedLow, 'low')
   assert.deepEqual([refused.effort, refused.by, turnPlan(refused, none, min.floor)], ['low', 'named', { carry: {} }])
+  // A named high whose turn a hook stopped never took: the next turn ran at the named low again, which stays named.
+  const lowFirst = sent(opened, { effort: 'low' }, 'named')
+  const stopped = sent(lowFirst, { effort: 'high' }, 'named')
+  const ranLow = ranAt(stopped, stopped, 'low')
+  assert.deepEqual([ranLow.effort, ranLow.by, turnPlan(ranLow, none, min.floor)], ['low', 'named', { carry: {} }])
+  assert.equal(ranAt(stopped, stopped, 'medium').by, 'app')
   // A level this message names that the model does not offer: nothing is sent, and the Min does not act on it.
   const noLow = { ...opened, levels: { ...opened.levels, 'gpt-6.2-sol': ['medium', 'high', 'xhigh', 'max'] } }
   const lowNamed = await decide(inputFor(noLow, 'low effort: rename the helper', { ...settings, floor: 'high' }, true), down)

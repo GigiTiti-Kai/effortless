@@ -50,13 +50,15 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
  * judge's again, so a judge's max is not carried on after --resume as if the app had set it (EFR-13 案C). One the person
  * named is theirs again, so it stays outside the Min as before the resume (EFR-15), as Claude Code's reopened chat keeps
  * a named level (register.tsx lastApplied). One picked by hand comes back held (window.ts): kept as it is, as it was
- * before EFR-15 when it came back as the app's, and a go-ahead after it is kept, not judged.
- * `log`: the record's text (window-judge.ts record, one event per line).
+ * before EFR-15 when it came back as the app's, and a go-ahead after it is kept, not judged. When the record's last
+ * level is not the thread's (a later turn started but never ran, so its level did not take), the last applied level
+ * says who chose the one the thread came back at. `log`: the record's text (window-judge.ts record, one event per line).
  */
 export function resumedFrom(t: WindowThread, log: string): WindowThread {
   let last: { level: string; by: string } | undefined
   let ran: typeof last // the last applied entry's level and chooser
   const setBy = new Map<string, NonNullable<typeof last>>() // the last entry that set each level
+  const judged = new Set<string>() // turns a decision was recorded for: Auto was on in them
   for (const line of log.split('\n')) {
     if (!line.includes(t.id)) continue
     try {
@@ -64,25 +66,31 @@ export function resumedFrom(t: WindowThread, log: string): WindowThread {
       if (e.harness !== t.harness || e.session !== t.id || !e.by) continue
       // A decision for a turn Codex refused carries no turn id (codex-window.ts records it so): it never applied.
       if (e.decided !== undefined && !e.turn) continue
+      if (e.decided !== undefined && e.turn) judged.add(e.turn)
       const level = e.decided ?? e.applied
       if (!level) continue
       // A level that did not take (reverted) ran at the one in use before: whoever chose that one still did (ranAt).
       // With no applied entry yet (the turns before were never answered), the last entry that set that level says who.
       const before = ran ? (ran.level === level ? ran : undefined) : setBy.get(level)
       const next = e.applied !== undefined && e.reverted && before ? before : { level, by: e.by }
-      // A line at the same level by a rule or the app (a go-ahead or thanks that kept it, written before EFR-15, or a
-      // resume before EFR-15 that took it back as the app's) leaves a level the person named or picked by hand theirs.
+      // A line at the same level by a rule, or by the app in a turn Auto judged, leaves a level the person named or picked
+      // by hand theirs: a go-ahead or thanks that kept it, written before EFR-15, or the app's as a resume before EFR-15
+      // took it back. In a turn with no decision Auto was off: the app's level (the base /auto off puts back) is the app's.
       const theirs = (last?.by === 'named' || last?.by === 'manual') && last.level === level
-      last = theirs && (next.by === 'rule' || next.by === 'app') ? last : next
+      const kept = theirs && (next.by === 'rule' || (next.by === 'app' && e.turn !== undefined && judged.has(e.turn)))
+      last = kept && last ? last : next
       if (e.applied !== undefined) ran = last
       setBy.set(level, last)
     } catch {
       // A line cut short: the earlier ones stand.
     }
   }
-  if (!last || last.level !== t.effort) return t
-  if (last.by === 'jev' || last.by === 'haiku' || last.by === 'named') return { ...t, by: last.by }
-  return last.by === 'manual' ? { ...t, by: 'manual', held: true } : t
+  // A later level that never took (its turn started but did not run, so nothing was applied): the last applied level,
+  // or with none applied the last entry that set the thread's level, says who chose it.
+  const found = last?.level === t.effort ? last : ran ? (ran.level === t.effort ? ran : undefined) : t.effort ? setBy.get(t.effort) : undefined
+  if (!found) return t
+  if (found.by === 'jev' || found.by === 'haiku' || found.by === 'named') return { ...t, by: found.by }
+  return found.by === 'manual' ? { ...t, by: 'manual', held: true } : t
 }
 
 /**
