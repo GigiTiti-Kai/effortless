@@ -380,6 +380,8 @@ async function typedSkill($: EngineInterface, text: string): Promise<{ name: str
 let carried: string[] = []
 // A message started the coming turn (prompt.submit), so its first request needs no decision of its own.
 let freshTurn = false
+// A judge chose the pick for the coming turn's own message (prompt.submit, or decideCarried at its start).
+let judgedThisTurn = false
 
 /** Thanks: low within Min and Max. A go-ahead: the session's own effort, so nothing is rewritten. No judge either way. */
 async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort = ruleEffort(thanks, sessionEffort(), config.floor, config.ceiling)): Promise<Effort | undefined> {
@@ -407,6 +409,22 @@ async function pickPhase($: EngineInterface, why: string, decided?: Effort): Pro
   // decide() logged the phase it decided; one a skill or a turn nobody typed starts is logged here.
   if (decided === undefined) await recordPick($, effort, 'phase')
   return effort
+}
+
+/**
+ * A judge's max is never carried into a turn no judge decided for (a notice, a reopened chat, a prompt nobody typed, an
+ * app command, a message no judge answered): it goes down to xhigh, or stays with a Min of max (EFR-13 案C). Where Auto
+ * changes no effort (Auto off, Haiku, a cache-unsafe model) nothing changes and nothing is logged.
+ */
+async function dropCarriedMax($: EngineInterface, modelId: string) {
+  const last = await read($, pick)
+  if (!last || last.effort !== 'max' || (last.by !== 'jev' && last.by !== 'haiku')) return
+  if (!(await read($, isAuto)) || keyOf(modelId) === 'haiku' || !cacheSafe(modelId)) return
+  const kept = bounded('xhigh', config.floor, config.ceiling)
+  if (kept === 'max') return
+  await choose($, { ...last, effort: kept, why: 'max is not carried on', by: 'rule' })
+  await recordPick($, kept, 'rule')
+  void proof($, `a turn no judge decided for: the judge's max is not carried on, ${kept}`)
 }
 
 /** A skill's text joined the main chat: a break. Its own effort: holds the turn; else the table's phase starts, or ends. */
@@ -480,6 +498,7 @@ async function decideCarried($: EngineInterface) {
   const verdict = d.verdict
   await countPrompt($, inUse !== 'haiku' ? verdict?.effort : undefined, verdict?.by, d.event.judge?.ms ?? 0, d.event.judge?.tokens ?? 0)
   if (verdict && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why })
+  if (verdict && d.effort) judgedThisTurn = true
   void proof($, `turn started by a message typed mid-turn: ${verdict ? `judged by ${verdict.by}: ${verdict.effort}` : 'no verdict'}`)
 }
 
@@ -4123,6 +4142,7 @@ Saved to ${out}.md and .json` }
     if (e.turnId === undefined) {
       sentNow = undefined
       freshTurn = true
+      judgedThisTurn = false
     } else breakSince = 'typed'
     turnCost = 0
     // A landed handoff's card goes once the next message is sent.
@@ -4242,6 +4262,7 @@ Saved to ${out}.md and .json` }
           // Effort follows the verdict at once, when Auto is on for effort. The model stays: switching it
           // reloads the context, so with Auto on for model it is only suggested.
           if (wantsEffort && d.effort) await choose($, { ...verdict, model: inUse, effort: d.effort, why: d.why })
+          if (wantsEffort && d.effort) judgedThisTurn = true
           // A prompt the judge calls simple runs on a cheaper model.
           {
             let to = wantsEffort && config.modelAuto === 'on' ? routeTo(verdict.model, inUse) : null
@@ -4368,17 +4389,9 @@ Saved to ${out}.md and .json` }
         // the last turn (a named one, say). pickPhase leaves Haiku, cache-unsafe models and Auto off alone.
         const at = await pickPhase($, `${phaseNow.name} phase`)
         if (at) void proof($, `turn started with no message: the ${phaseNow.name} phase, ${at}`)
-      } else if (!freshTurn) {
-        // A turn nobody typed keeps the last pick, but not a judge's max: max is never carried on (EFR-13 案C). A Min
-        // of max keeps it (bounded).
-        const last = await read($, pick)
-        const kept = bounded('xhigh', config.floor, config.ceiling)
-        if (last && last.effort === 'max' && (last.by === 'jev' || last.by === 'haiku') && kept !== 'max') {
-          await choose($, { ...last, effort: kept, why: 'max is not carried on', by: 'rule' })
-          if (keyOf(e.model) !== 'haiku') await recordPick($, kept, 'rule')
-          void proof($, `turn started with no message: the judge's max is not carried on, ${kept}`)
-        }
       }
+      if (!judgedThisTurn) await dropCarriedMax($, e.model)
+      judgedThisTurn = false
       freshTurn = false
       // A /name whose skill never loaded is not left armed for a later one.
       typedSkillName = null

@@ -430,6 +430,14 @@ describe('auto', () => {
     expect(sent[0].effort).toBe('xhigh')
   })
 
+  test("a chat reopened in a new process: a judge's max comes back as xhigh when the continue is a prompt nobody typed", async ($, on) => {
+    const { sent } = reopened(on, LAST_MAX)
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
+    await $.prompt.submit({ text: 'Continue from where you left off.', wait: false, origin: { kind: 'auto_continuation' } as never })
+    await step($, 'medium')
+    expect(sent[0].effort).toBe('xhigh')
+  })
+
   test('a chat reopened in a new process: the same when the continue comes through as a prompt nobody typed', async ($, on) => {
     const { sent } = reopened(on, { ...LAST_MAX, effort: 'high', by: 'named', auto: false })
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
@@ -1701,9 +1709,20 @@ describe('model-aware effort', () => {
 describe('max (EFR-13 案C and 案D)', () => {
   /** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
   const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
-    engine(on, {}, model)
+    engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
     mock.clock(on)
-    const asked = judgeSays(on, verdict)
+    // What the judge (Haiku) answers next; 'none' is no usable answer.
+    const judge = { says: verdict }
+    const asked: string[] = []
+    on('model.complete', (_$, e) => {
+      asked.push(e.prompt)
+      return { value: { isAnswered: true as const, text: judge.says, usage: USAGE } }
+    })
+    const written: Record<string, string> = {}
+    on('fs.write', (_$, e) => {
+      written[String(e.path)] = String(e.text)
+      return { value: undefined } as never
+    })
     const sent = recordSteps(on)
     on('turn.complete', () => ({ text: '' }) as never)
     const at = async (turnId: string, index: number, m = model, agentId?: string) => {
@@ -1713,8 +1732,58 @@ describe('max (EFR-13 案C and 案D)', () => {
     }
     const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
     const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
-    return { asked, sent, at, typed, done }
+    return { asked, judge, sent, at, typed, done, log: () => written['/x/proof.log'] ?? '' }
   }
+
+  test("an app command, or a message no judge answers, starts a turn no judge decided for: a judge's max goes down to xhigh", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('/compact')
+    await c.at('t2', 0)
+    await c.done('t2')
+    await c.typed('audit the payment code on your own')
+    await c.at('t3', 0)
+    await c.done('t3')
+    c.judge.says = 'none'
+    await c.typed('and the refunds too')
+    await c.at('t4', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'xhigh', 'max', 'xhigh'])
+  })
+
+  test("a message typed mid-turn that no judge answers starts its turn without the judge's max", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await $.prompt.submit({ text: 'and the refunds too', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
+    await c.done('t1')
+    c.judge.says = 'none'
+    await c.at('carried', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'xhigh'])
+  })
+
+  test('a message typed mid-turn that a judge answers with max runs its own turn at max', async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"opus","effort":"high","why":"audit"}')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await $.prompt.submit({ text: 'and prove the refunds can never pay out twice', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
+    await c.done('t1')
+    c.judge.says = '{"model":"opus","effort":"max","why":"proof"}'
+    await c.at('carried', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'max'])
+  })
+
+  test("with Auto off the judge's old max is left alone: nothing is rewritten or logged", async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5')
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await c.at('notice', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'high'])
+    expect(c.log()).not.toContain('not carried on')
+  })
 
   test("a turn nobody typed (a notice) does not carry a judge's max on: it runs at xhigh; a named max is carried", async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5')
