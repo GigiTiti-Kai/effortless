@@ -2215,12 +2215,15 @@ describe('Min (EFR-15)', () => {
     await c.at('t1', 0)
     await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
     await c.at('t1', 1)
-    // A level named mid-turn stays outside the Min; so does a skill's own level.
-    await $.prompt.submit({ text: 'low effort please', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
-    await c.at('t1', 2)
     await $.tool.call({ tool: 'Skill', skill: 'probe-high' } as never)
-    await c.at('t1', 3)
-    expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'high', 'high'])
+    await c.at('t1', 2)
+    await c.done('t1')
+    // A level named mid-turn stays outside the Min too.
+    await c.typed('rename the other helper too')
+    await c.at('t2', 0)
+    await $.prompt.submit({ text: 'low effort please', wait: false, origin: { kind: 'composer' }, turnId: 't2' } as never)
+    await c.at('t2', 1)
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['max', 'max', 'high', 'max', 'high'].map(e => `claude-sonnet-5-5 ${e}`))
   })
 
   test('save mode caps how far Min raises', { options: { effortFloor: 'high' } } as never, async ($, on) => {
