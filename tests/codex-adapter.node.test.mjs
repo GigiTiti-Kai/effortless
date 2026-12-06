@@ -302,6 +302,11 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   assert.equal(resumedFrom(atLow, [line({ applied: 'medium', by: 'app', turn: 't1' }), setElsewhere].join('\n')).by, 'manual')
   assert.equal(resumedFrom(atLow, [setElsewhere, line({ applied: 'medium', by: 'app', turn: 't1' }), setElsewhere].join('\n')).by, 'manual')
   assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'high', by: 'jev', auto: true, turn: 't2' }), line({ set: 'low', by: 'app', reverted: true, turn: 't2' })].join('\n')).by, 'named')
+  // A set line does not show that Codex held its level: a thread that came back at the level last applied keeps that
+  // one's chooser (a named high a hook stopped, whose turn_context Codex wrote but whose level it did not keep).
+  const stoppedHigh = [...log.split('\n'), line({ decided: 'high', by: 'named', auto: false, turn: 't2' }), line({ set: 'high', by: 'named', turn: 't2' })].join('\n')
+  assert.deepEqual(turnPlan(resumedFrom(atLow, stoppedHigh), none, min.floor), { carry: {} })
+  assert.equal(resumedFrom(threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'high' }, list, 'medium'), stoppedHigh).by, 'named')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
   for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
     const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)

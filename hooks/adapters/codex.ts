@@ -54,8 +54,9 @@ export function threadFrom(res: { thread: { id: string; turns?: Turn[] }; model:
  * level is not the thread's (a later turn started but never ran, so its level did not take), the last applied level
  * says who chose the one the thread came back at. A turn that took nothing (took) is recorded without its id, as one
  * Codex refused: it counts for nothing here either. A level set in use with no answer (window.ts setEvent: a turn a
- * hook stopped after Codex took its level, a level another client set) counts as an applied one. `log`: the record's
- * text (window-judge.ts record, one event per line).
+ * hook stopped after Codex wrote its level, a level another client set) says who chose that level, as an applied one
+ * does, but not that Codex held it: a thread that came back at the level last applied keeps that one's chooser.
+ * `log`: the record's text (window-judge.ts record, one event per line).
  */
 export function resumedFrom(t: WindowThread, log: string): WindowThread {
   let last: { level: string; by: string } | undefined
@@ -84,7 +85,7 @@ export function resumedFrom(t: WindowThread, log: string): WindowThread {
       const theirs = (last?.by === 'named' || last?.by === 'manual') && last.level === level
       const kept = theirs && (next.by === 'rule' || (next.by === 'app' && e.turn !== undefined && judged.has(e.turn)))
       last = kept && last ? last : next
-      if (applied !== undefined) ran = last
+      if (e.applied !== undefined) ran = last
       setBy.set(level, last)
     } catch {
       // A line cut short: the earlier ones stand.

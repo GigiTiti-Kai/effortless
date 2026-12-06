@@ -275,8 +275,9 @@ while (true) {
     // as set (setEvent) so a --resume reads who chose it.
     record(turn.ran ? appliedEvent(ranWith, seen, Date.now(), turn.id) : setEvent(ranWith, seen, Date.now(), turn.id))
     // What ran is the level in use: a level that did not take is sent again when it is picked again. A level another
-    // client set during the turn is newer than what the turn ran at, and stays.
-    if (!changed) t = ranAt(t, before, seen)
+    // client set during the turn is newer than what the turn ran at, and stays. A turn the model never answered at the
+    // level sent does not show that Codex holds it: until a turn shows what ran, the level last seen stays (prev).
+    if (!changed) t = turn.ran || seen !== t.effort ? ranAt(t, before, seen) : t
   }
   // A level another client set during the turn is newer than the one the turn ran at: recorded again after it.
   if (changed) record(setEvent(t, t.effort, Date.now()))
