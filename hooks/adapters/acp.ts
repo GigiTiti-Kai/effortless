@@ -9,6 +9,7 @@
 // shortcut: Hermes lists max for every model and clamps it per model (gpt-6.1-terra runs xhigh) while reading back max; the applied record cannot see that, check Hermes' ladder if it matters.
 import { EFFORTS } from '../judge-core.ts'
 import type { AppliedLevel, Effort, Harness } from '../judge-core.ts'
+import { sent } from './window.ts'
 import type { WindowThread } from './window.ts'
 
 /** The config option that holds the effort, by agent. */
@@ -48,5 +49,5 @@ export function synced(t: WindowThread, options: readonly ConfigOption[]): Windo
   const { model, effort, choices } = effortFrom(t.harness, options)
   const levels = choices.length ? { ...t.levels, [model]: choices } : t.levels
   if (effort === t.effort && model === t.model) return { ...t, levels }
-  return { ...t, model, effort, levels, by: 'manual' }
+  return { ...sent(t, {}, 'manual'), model, effort, levels }
 }

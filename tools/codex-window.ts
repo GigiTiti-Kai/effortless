@@ -10,9 +10,9 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { parseArgs } from 'node:util'
 
-import { defaultFor, resumedFrom, threadFrom, turnEffort } from '../hooks/adapters/codex.ts'
+import { defaultFor, resumedFrom, threadFrom, took, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, setEvent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -83,7 +83,9 @@ listeners.push(m => {
   const s = m.params.threadSettings as { model: string; effort: string | null }
   const effort = s.effort ?? defaultFor(list, s.model)
   if (effort === t.effort && s.model === t.model) return
-  t = { ...t, model: s.model, effort, by: 'manual' }
+  t = { ...sent(t, {}, 'manual'), model: s.model, effort }
+  // For a --resume: no answered turn may follow (written again after a turn under way, which records its own level).
+  record(setEvent(t, effort, Date.now()))
   elsewhere++
   auto = false
   // The latest pick wins: one typed here and not sent yet, or the base an Auto off would put back, is dropped.
@@ -209,7 +211,8 @@ while (true) {
     console.log(`[effortless] ${picked} from the next message; Auto off (/auto on hands it back)`)
     continue
   }
-  // Records name the turn by Codex's own id (unique across resumes), known once the turn started.
+  // Records name the turn by Codex's own id (unique across resumes), known once the turn started; a decision for a turn
+  // Codex refused, or one that took nothing (took), names none.
   let decided: object | undefined
   let carry: { effort?: string } = {}
   let by: Parameters<typeof sent>[2]
@@ -233,7 +236,7 @@ while (true) {
       const p = turnPlan(t, d, settings.floor)
       carry = p.carry
       by = p.by
-      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: ${p.carry.effort ? `${p.carry.effort}, not the judge's last max` : `kept ${t.effort}`}\n`)
+      if (d.by === 'none') process.stderr.write(`[effortless] no judge answered: ${p.carry.effort ? `${p.carry.effort}, ${t.effort === 'max' ? "not the judge's last max" : (p.carry.effort === settings.floor ? 'your Min' : `the highest level under your Min (${settings.floor})`)}` : `kept ${t.effort}`}\n`)
     }
   }
   const before = t
@@ -242,10 +245,22 @@ while (true) {
   const ranWith = t // the thread as this turn started: its record names who chose its level, whatever came after
   const turn = await runTurn(typed, carry)
   const changed = elsewhere !== mark
-  if (decided) record(turn ? { ...decided, turn: turn.id } : decided)
-  if (!turn) {
-    // Nothing was sent: the thread, a pick and an Auto off restore are as they were, unless another client changed
-    // the level meanwhile (that pick is the latest; only the message is taken back).
+  // The level this turn ran at, from its own turn_context. None seen (an ephemeral thread, a rollout not written
+  // yet): nothing is recorded.
+  let text = ''
+  try {
+    if (turn && rollout) text = readFileSync(rollout, 'utf8')
+  } catch {
+    // Not written yet.
+  }
+  const seen = turn ? turnEffort(text, turn.id, defaultFor(list, ranWith.model)) : undefined
+  // A decision names its turn only when the turn took (took): one Codex refused, or one that took nothing, never applied.
+  const done = took(turn, seen, before.effort, text !== '')
+  if (decided) record(turn && done ? { ...decided, turn: turn.id } : decided)
+  if (!turn || !done) {
+    // Nothing was sent, or the turn took nothing (a hook stopped it): the thread, who chose its level, a pick and an
+    // Auto off restore are as they were, unless another client changed the level meanwhile (that pick is the latest;
+    // only the message is taken back).
     if (changed) {
       t = { ...t, messages: before.messages }
     } else {
@@ -255,23 +270,17 @@ while (true) {
     }
     continue
   }
-  // The level this turn ran at, from its own turn_context. None seen (an ephemeral thread, a rollout not written
-  // yet): nothing is recorded.
-  let text = ''
-  try {
-    if (rollout) text = readFileSync(rollout, 'utf8')
-  } catch {
-    // Not written yet.
-  }
-  const turnId = turn.id
-  const seen = turnEffort(text, turnId, defaultFor(list, ranWith.model))
   if (seen !== undefined) {
-    // A turn the model never answered is not counted as run; the thread still holds the level for the next one.
-    if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turnId))
+    // A turn the model never answered is not counted as run; the thread still holds the level for the next one, recorded
+    // as set (setEvent) so a --resume reads who chose it.
+    record(turn.ran ? appliedEvent(ranWith, seen, Date.now(), turn.id) : setEvent(ranWith, seen, Date.now(), turn.id))
     // What ran is the level in use: a level that did not take is sent again when it is picked again. A level another
-    // client set during the turn is newer than what the turn ran at, and stays.
-    if (!changed) t = ranAt(t, before, seen)
+    // client set during the turn is newer than what the turn ran at, and stays. A turn the model never answered at the
+    // level sent does not show that Codex holds it: until a turn shows what ran, the level last seen stays (prev).
+    if (!changed) t = turn.ran || seen !== t.effort ? ranAt(t, before, seen) : t
   }
+  // A level another client set during the turn is newer than the one the turn ran at: recorded again after it.
+  if (changed) record(setEvent(t, t.effort, Date.now()))
 }
 quitting = true
 server.stdin.end()

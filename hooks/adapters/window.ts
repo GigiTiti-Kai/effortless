@@ -23,6 +23,14 @@ export type WindowThread = {
   levels: Record<string, readonly string[]>
   /** The last user message and the assistant's last reply, for the judge's context (the same as Claude Code's). */
   messages: { role: 'user' | 'assistant'; text: string }[]
+  /** The level in use is one the person picked by hand that came back over a --resume or a refused set (EFR-15). Before
+   * EFR-15 it came back as the app's and was kept as it is; it still is: Min stays out of it, and a go-ahead keeps it
+   * rather than judging it as after a pick made in this run. Gone once anyone chooses a level (sent). */
+  held?: boolean
+  /** The level last seen in use, and who chose it, while the levels sent since have not been seen to take (EFR-15): a
+   * turn that runs at it again (they never took, as when a hook stopped their turns) keeps that chooser (ranAt). Gone
+   * once a turn shows the level it ran at. */
+  prev?: { effort: AppliedLevel | null; by: AppliedEvent['by'] }
 }
 
 /** The core may judge only a thread on one of its five levels, on a model whose levels were checked. Ultra is kept. */
@@ -41,12 +49,13 @@ export function inputFor(t: WindowThread, typed: string, settings: JudgeSettings
     typed,
     context: contextFrom(t.messages),
     current: { model: 'opus', effort },
-    // A go-ahead keeps the level in use, but not a max a judge picked (EFR-13 案C); a Min of max keeps it.
-    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') && settings.floor !== 'max' ? 'xhigh' : effort,
+    // A go-ahead keeps the level in use, but not a max a judge picked (EFR-13 案C); within Min and Max, so a Min of max keeps it.
+    sessionEffort: effort === 'max' && (t.by === 'jev' || t.by === 'haiku') ? 'xhigh' : effort,
     settings: { ...settings, withModel: false },
     rules: auto && !typed.trimStart().startsWith('/'),
     bare: true,
-    manual: t.by === 'manual',
+    manual: t.by === 'manual' && !t.held,
+    own: t.by === 'named' || !!t.held,
     harness: t.harness,
     session: t.id,
     ...(turn !== undefined ? { turn } : {}),
@@ -67,7 +76,8 @@ export function override(t: WindowThread, d: Pick<Decision, 'effort'>): { effort
  * What to send and who chose it. A level the model does not offer changes nothing and names nobody. A judge's max goes
  * to Fable 5.2 as xhigh, also with a Min of max; one only the person's settings raised to max stays (sentOn, EFR-13 案D). When no level of this message's
  * goes out (no judge answered, or the model does not offer the one judged), the level in use stays, but not a judge's
- * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max.
+ * max: it goes down to xhigh, by rule (EFR-13 案C), unless the Min is max; nor a level under the Min: it goes up to the
+ * Min, by rule (EFR-15), unless this message named a level (one the model does not offer): Min stays out of it.
  */
 export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'verdict'>, floor: Effort = 'low'): { carry: { effort?: Effort }; by?: AppliedEvent['by'] } {
   const effort = d.effort && sentOn(t.model, d.effort, (d.by === 'jev' || d.by === 'haiku') && d.verdict?.effort === 'max')
@@ -75,7 +85,21 @@ export function turnPlan(t: WindowThread, d: Pick<Decision, 'by' | 'effort' | 'v
   const by = carry.effort || (effort && effort === t.effort) ? chooser(d) : undefined
   if (by) return { carry, by }
   const drop = dropMax(t, floor)
-  return drop.effort ? { carry: drop, by: 'rule' } : { carry: {} }
+  const fix = drop.effort ? drop : d.by === 'named' ? {} : upToMin(t, floor)
+  return fix.effort ? { carry: fix, by: 'rule' } : { carry: {} }
+}
+
+/**
+ * Where a level in use under the Min goes when no level of this message's goes out (EFR-15): the lowest level at or
+ * above the Min the model offers, or its highest when it offers none (as a max goes to an agent without max, acp.ts
+ * levelFor). A level the person picked or named stays, as it does past Min elsewhere.
+ */
+function upToMin(t: WindowThread, floor: Effort): { effort?: Effort } {
+  const at = EFFORTS.indexOf(t.effort as Effort)
+  if (at < 0 || at >= EFFORTS.indexOf(floor) || t.by === 'manual' || t.by === 'named') return {}
+  const offered = EFFORTS.filter(e => t.levels[t.model]?.includes(e))
+  const to = offered.find(e => EFFORTS.indexOf(e) >= EFFORTS.indexOf(floor)) ?? offered.at(-1)
+  return to && EFFORTS.indexOf(to) > at ? { effort: to } : {}
 }
 
 /**
@@ -95,12 +119,20 @@ function dropMax(t: WindowThread, floor: Effort): { effort?: Effort } {
 /**
  * The thread after the harness said what level the turn ran at. A level other than the one sent is what runs now, the
  * app's; but when it is the level in use before the turn (the harness refused the set) and a judge chose that one, it
- * stays the judge's, so its max is lowered again on the next message (EFR-13 案C).
+ * stays the judge's, so its max is lowered again on the next message (EFR-13 案C); one the person named stays theirs,
+ * so it stays outside the Min (EFR-15). The same for the level last seen in use, when the levels sent since never took
+ * (prev).
  */
 export function ranAt(t: WindowThread, before: WindowThread, ran: AppliedLevel | null): WindowThread {
-  if (ran === t.effort) return t
-  const judged = ran === before.effort && (before.by === 'jev' || before.by === 'haiku')
-  return { ...t, effort: ran, by: judged ? before.by : 'app' }
+  // The level the turn ran at is seen in use: nothing sent waits to take any more (prev).
+  const { prev, ...now } = t
+  if (ran === t.effort) return prev ? now : t
+  // The level in use before the turn, or the one last seen in use when the levels sent since never took (prev).
+  const from = ran === before.effort ? before : ran === prev?.effort ? prev : undefined
+  const kept = from && (from.by === 'jev' || from.by === 'haiku' || from.by === 'named')
+  // One the person picked by hand is held, as it was kept before EFR-15 (see held).
+  const held = from?.by === 'manual'
+  return { ...sent(now, {}, from && (kept || held) ? from.by : 'app'), effort: ran, ...(held ? { held } : {}) }
 }
 
 /**
@@ -136,7 +168,12 @@ export function command(typed: string): { kind: 'effort'; level: string } | { ki
  * same (a judged level that matches the thread's is the judge's pick from now on); none when nobody chose.
  */
 export function sent(t: WindowThread, carried: { effort?: string }, by?: AppliedEvent['by']): WindowThread {
-  return { ...t, ...(carried.effort ? { effort: carried.effort } : {}), ...(by ? { by } : {}) }
+  const { held, ...rest } = t
+  // A level sent, or anyone choosing one, ends a held level.
+  const keeps = held && !carried.effort && !by ? { held } : {}
+  // The level last seen in use stays the one to go back to until a turn shows what ran (ranAt).
+  const moved = carried.effort && carried.effort !== t.effort ? { prev: t.prev ?? { effort: t.effort, by: t.by } } : {}
+  return { ...rest, ...(carried.effort ? { effort: carried.effort } : {}), ...(by ? { by } : {}), ...keeps, ...moved }
 }
 
 /** Who a decision says chose the level, as the applied record names it; none when it chose nothing. */
@@ -161,6 +198,16 @@ export function appliedEvent(t: WindowThread, seen: AppliedLevel | null, now: nu
     by: reverted ? 'app' : t.by,
     ...(reverted ? { reverted: true } : {}),
   }
+}
+
+/**
+ * The record of a level in use that no answered turn shows: one a turn left without an answer (a hook stopped it after
+ * Codex took the level), or one another client set. Not a level that ran (the scorecard reads only decided and applied
+ * records), but who chose the level in use, for a --resume to read (codex.ts resumedFrom).
+ */
+export function setEvent(t: WindowThread, seen: AppliedLevel | null, now: number, turn?: string): Omit<AppliedEvent, 'applied'> & { set: AppliedLevel | null } {
+  const { applied, ...rest } = appliedEvent(t, seen, now, turn)
+  return { ...rest, set: applied }
 }
 
 /** A message of the conversation kept for the context: the last user message and the last reply are all it reads. */

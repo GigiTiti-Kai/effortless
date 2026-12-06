@@ -451,7 +451,8 @@ describe('auto', () => {
   })
 
   test('a chat reopened in a new process: the same when the continue comes through as a prompt nobody typed', async ($, on) => {
-    const { sent } = reopened(on, { ...LAST_MAX, effort: 'high', by: 'named', auto: false })
+    // A named level comes back outside a Min of max (EFR-15).
+    const { sent } = reopened(on, { ...LAST_MAX, effort: 'high', by: 'named', auto: false }, { savedSettings: { effortFloor: 'max' } })
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true } as never)
     await $.prompt.submit({ text: 'Continue from where you left off.', wait: false, origin: { kind: 'auto_continuation' } as never })
     await step($, 'medium')
@@ -1885,35 +1886,35 @@ describe('model-aware effort', () => {
   })
 })
 
-describe('max (EFR-13 案C and 案D)', () => {
-  /** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
-  const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
-    engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
-    mock.clock(on)
-    // What the judge (Haiku) answers next; 'none' is no usable answer.
-    const judge = { says: verdict }
-    const asked: string[] = []
-    on('model.complete', (_$, e) => {
-      asked.push(e.prompt)
-      return { value: { isAnswered: true as const, text: judge.says, usage: USAGE } }
-    })
-    const written: Record<string, string> = {}
-    on('fs.write', (_$, e) => {
-      written[String(e.path)] = String(e.text)
-      return { value: undefined } as never
-    })
-    const sent = recordSteps(on)
-    on('turn.complete', () => ({ text: '' }) as never)
-    const at = async (turnId: string, index: number, m = model, agentId?: string) => {
-      for await (const _ of $.turn.step({ turnId, index, model: m, effort: 'high', messageCount: 1, ...(agentId ? { agentId } : {}) } as never)) {
-        // drain
-      }
+/** A chat on `model` whose judge (Haiku) answers `verdict`; every request recorded with its model and effort. */
+const chat = ($: Engine, on: On, model: string, verdict = '{"model":"opus","effort":"max","why":"audit"}') => {
+  engine(on, { EFFORTLESS_LOG: '/x/proof.log' }, model)
+  const clock = mock.clock(on)
+  // What the judge (Haiku) answers next; 'none' is no usable answer.
+  const judge = { says: verdict }
+  const asked: string[] = []
+  on('model.complete', (_$, e) => {
+    asked.push(e.prompt)
+    return { value: { isAnswered: true as const, text: judge.says, usage: USAGE } }
+  })
+  const written: Record<string, string> = {}
+  on('fs.write', (_$, e) => {
+    written[String(e.path)] = String(e.text)
+    return { value: undefined } as never
+  })
+  const sent = recordSteps(on)
+  on('turn.complete', () => ({ text: '' }) as never)
+  const at = async (turnId: string, index: number, m = model, agentId?: string) => {
+    for await (const _ of $.turn.step({ turnId, index, model: m, effort: 'high', messageCount: 1, ...(agentId ? { agentId } : {}) } as never)) {
+      // drain
     }
-    const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
-    const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
-    return { asked, judge, sent, at, typed, done, log: () => written['/x/proof.log'] ?? '' }
   }
+  const typed = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  const done = (turnId: string) => $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'completed' } as never)
+  return { asked, judge, sent, at, typed, done, clock, log: () => written['/x/proof.log'] ?? '' }
+}
 
+describe('max (EFR-13 案C and 案D)', () => {
   test("an app command, or a message no judge answers, starts a turn no judge decided for: a judge's max goes down to xhigh", async ($, on) => {
     const c = chat($, on, 'claude-opus-5-5')
     await c.typed('audit the payment code on your own')
@@ -2116,6 +2117,185 @@ describe('max (EFR-13 案C and 案D)', () => {
     await $.agent.spawn({ prompt: 'audit the refunds', description: 'refunds', subagentType: 'general-purpose' } as never)
     await c.at('t1', 0, 'claude-fable-5-1', 'h51')
     expect(c.sent.map(s => s.effort)).toEqual(['max'])
+  })
+})
+
+// Short names: past a size, `claude plugin test` loses this file's whole report ("the file did not load"; EFR-15).
+describe('Min (EFR-15)', () => {
+  // The judge answers below max: a max it answered itself still goes to Fable 5.2 as xhigh, whatever the Min (案D).
+  const HIGH = '{"model":"opus","effort":"high","why":"audit"}'
+
+  test('a go-ahead runs at Min, not the app level', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('continue')
+    await c.at('t2', 0)
+    await c.done('t2')
+    await c.typed('続けて')
+    await c.at('t3', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'max'])
+    expect(c.asked.length).toBe(1)
+  })
+
+  test('a go-ahead runs at Max, not above it', { options: { effortCeiling: 'medium' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"opus","effort":"medium","why":"edit"}')
+    await c.typed('rename the helper in utils')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.typed('continue')
+    await c.at('t2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['medium', 'medium'])
+  })
+
+  test('a go-ahead as the first message runs at Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    await c.typed('continue')
+    await c.at('t1', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['max'])
+    expect(c.asked.length).toBe(0)
+  })
+
+  test('an unanswered first message runs at Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', 'none')
+    on('tool.call', () => ({ result: 'ok', isError: false }) as never)
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.at('t1', 1)
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t1', 2)
+    expect(c.sent.map(s => s.effort)).toEqual(['max', 'max', 'max'])
+    expect(c.log()).toContain('under your Min')
+  })
+
+  test('a Min raised mid-chat holds on the next turns', async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    on('config.set', (_$, e) => ({ value: e.value }) as never)
+    const setMin = async (value: string) => {
+      await $.command.run({ command: 'effortless', args: 'settings' } as never)
+      const panel = await $.ui.mount({ plugin: 'effortless', surface: 'desktop', ...BAND } as never)
+      // The panel opens again on the card it showed last.
+      if (await panel.find({ key: 'settings-card-effort' })) await panel.press({ key: 'settings-card-effort' })
+      await panel.select({ key: 'settings-floor', value })
+      await panel.press({ key: 'settings-save' })
+      await panel.unmount()
+      // The "Settings saved" card goes after a moment; the panel opens again then.
+      await c.clock.advance(5000)
+    }
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await setMin('max')
+    await c.at('notice', 0)
+    await c.done('notice')
+    c.judge.says = 'none'
+    await c.typed('and the refunds too')
+    await c.at('t2', 0)
+    await c.done('t2')
+    // A level named before the Min went up stays outside it.
+    await setMin('low')
+    await c.typed('low effort: and the fees')
+    await c.at('t3', 0)
+    await c.done('t3')
+    await setMin('max')
+    await c.at('notice2', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'max', 'max', 'low', 'low'])
+  })
+
+  test('a routed prompt keeps Min after a break', { options: { modelAuto: 'on', effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"sonnet","effort":"high","why":"edit"}')
+    on('skill.prompt', (_$, e) => ({ text: e.text }))
+    on('tool.call', async (_$, e) => {
+      // A skill whose own file sets high: the app sends high for the rest of the turn, and that stays outside the Min.
+      const skill = String((e as { skill?: string }).skill)
+      if (e.tool === 'Skill') await $.skill.prompt({ skill, text: 'the skill', frontmatter: skill === 'probe-high' ? { effort: 'high' } : {}, source: 'plugin' } as never)
+      return { result: 'ok', isError: false } as never
+    })
+    await c.typed('rename the helper and update its callers')
+    await c.at('t1', 0)
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t1', 1)
+    await $.tool.call({ tool: 'Skill', skill: 'probe-high' } as never)
+    await c.at('t1', 2)
+    // A later skill without its own effort: the app still sends the first skill's level, and it stays outside the Min.
+    await $.tool.call({ tool: 'Skill', skill: 'plain' } as never)
+    await c.at('t1', 3)
+    await c.done('t1')
+    // A level named mid-turn stays outside the Min too.
+    await c.typed('rename the other helper too')
+    await c.at('t2', 0)
+    await $.prompt.submit({ text: 'low effort please', wait: false, origin: { kind: 'composer' }, turnId: 't2' } as never)
+    await c.at('t2', 1)
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['max', 'max', 'high', 'high', 'max', 'high'].map(e => `claude-sonnet-5-5 ${e}`))
+  })
+
+  test('save mode caps how far Min raises', { options: { effortFloor: 'high' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', HIGH)
+    await $.command.run({ command: 'effortless', args: 'save' })
+    await c.typed('audit the payment code on your own')
+    await c.at('t1', 0)
+    await c.done('t1')
+    await c.at('notice', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['medium', 'medium'])
+  })
+
+  test("a skill's own level leaves no Min pick", { options: { effortFloor: 'high' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', 'none')
+    on('skill.prompt', (_$, e) => ({ text: e.text }))
+    const at = async (turnId: string, effort: 'low' | 'xhigh') => {
+      for await (const _ of $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', effort, messageCount: 1 })) {
+        // drain
+      }
+    }
+    await c.typed('/session-handoff now')
+    await $.skill.prompt({ skill: 'session-handoff', text: 'the skill', frontmatter: { effort: 'low' }, source: 'user' } as never)
+    // The app sends the skill's low, and the next turn its own xhigh: neither is taken for a level under the Min.
+    await at('t1', 'low')
+    await c.done('t1')
+    await at('notice', 'xhigh')
+    expect(c.sent.map(s => s.effort)).toEqual(['low', 'xhigh'])
+  })
+
+  test('a named level and Auto off stay outside Min', { options: { effortFloor: 'max' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', 'none')
+    on('tool.call', () => ({ result: 'ok', isError: false }) as never)
+    on('classic.PostModelSwitch', () => ({}) as never)
+    // Auto off: the app's own level goes out, and no pick is made for it.
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await c.typed('fix the typo in the README')
+    await c.at('t1', 0)
+    await c.done('t1')
+    expect(c.log()).not.toContain('under your Min')
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    // A named low holds after a break, on a turn nobody typed and for a message no judge answers.
+    await c.typed('low effort: and the other typo')
+    await c.at('t2', 0)
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t2', 1)
+    await c.done('t2')
+    await c.at('notice', 0)
+    await c.done('notice')
+    await c.typed('and the third one')
+    await c.at('t3', 0)
+    await c.done('t3')
+    // One typed mid-turn runs its own turn at it.
+    await c.typed('max effort: audit the payment code')
+    await c.at('t4', 0)
+    await $.prompt.submit({ text: 'low effort: no, keep it quick', wait: false, origin: { kind: 'composer' }, turnId: 't4' } as never)
+    await c.done('t4')
+    await c.at('carried', 0)
+    await c.done('carried')
+    // Auto off and on again, and a switch to Fable 5.2: the named low still holds.
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await $.command.run({ command: 'effortless', args: 'auto' })
+    await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-fable-5-2' } as never)
+    await c.at('notice2', 0, 'claude-fable-5-2')
+    await c.done('notice2')
+    // A go-ahead keeps the app's own level, not the named one (as before EFR-15): the Min holds for it.
+    await c.typed('continue')
+    await c.at('t5', 0)
+    expect(c.sent.map(s => s.effort)).toEqual(['high', 'low', 'low', 'low', 'low', 'max', 'low', 'low', 'max'])
   })
 })
 
