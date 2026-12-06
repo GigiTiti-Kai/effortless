@@ -455,6 +455,7 @@ async function skillJoined($: EngineInterface, skill: string, effort: Effort | n
   skillHold = effort
   if (effort) {
     heldThisTurn = true
+    namedAfterHold = false
     void proof($, `skill ${skill} sets effort ${effort} itself: that level for the rest of this turn`)
     return
   }
@@ -1195,6 +1196,8 @@ let skillHold: Effort | null = null
 let heldThisTurn = false
 // A level was named for the running turn (in its message, or typed during it): a table skill loaded in it waits.
 let namedThisTurn = false
+// A level was named after the last skill with its own effort loaded this turn: on a routed prompt it goes out (EFR-16).
+let namedAfterHold = false
 // Main-chat Skill tool calls loading their skill now (skill.prompt also fires for a skill a subagent loads).
 // shortcut: a subagent's skill expanded while a main Skill call of the same name runs counts as the main one, and two
 // main calls of one bare name share an entry; tell them apart once skill.prompt carries an agent or call id.
@@ -2250,6 +2253,7 @@ async function toggleAutoEffort($: EngineInterface) {
 async function choose($: EngineInterface, next: Pick | null) {
   pickCarried = false
   if (next?.by === 'named') namedThisTurn = true
+  if (next?.by === 'named' && heldThisTurn) namedAfterHold = true
   // A pick made between turns (a click, a model switch) is what the footer shows next; during a turn it stays on the
   // effort that turn went out at.
   if (!turnBusy()) sentNow = undefined
@@ -3953,6 +3957,7 @@ export const register: Register = (on, options) => {
     skillHold = null
     heldThisTurn = false
     namedThisTurn = false
+    namedAfterHold = false
     // Everything the first draw needs, asked for at once: one after the other they held the start (and with it the
     // band) for a second or more. What the draw does not need runs after, unawaited.
     const [sid, kept, kff, storedAuto, storedAutoModel, storedPick, setupDone] = await Promise.all([
@@ -4032,6 +4037,7 @@ export const register: Register = (on, options) => {
       skillHold = null
       heldThisTurn = false
       namedThisTurn = false
+      namedAfterHold = false
       // A judged message whose turn sent no request does not mark the next turn as judged (dropCarriedMax).
       judgedThisTurn = false
     }
@@ -4481,8 +4487,9 @@ Saved to ${out}.md and .json` }
       const to = MODELS.find(m => m.key === routed)!.id
       const picked = await read($, pick)
       // After a skill with its own level loaded this turn, the app's level (the skill's, until the turn ends, also after a
-      // later skill without one) goes out, as before. A prompt is routed only with a verdict, so a pick is always there.
-      const held = e.index > 0 && heldThisTurn
+      // later skill without one) goes out, as before, unless a level was named after it. A prompt is routed only with a
+      // verdict, so a pick is always there.
+      const held = e.index > 0 && heldThisTurn && !namedAfterHold
       const effort = held ? e.effort : (picked?.effort ?? e.effort)
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.
