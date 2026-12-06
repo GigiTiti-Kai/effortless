@@ -4481,14 +4481,13 @@ Saved to ${out}.md and .json` }
       const to = MODELS.find(m => m.key === routed)!.id
       const picked = await read($, pick)
       // After a skill with its own level loaded this turn, the app's level (the skill's, until the turn ends, also after a
-      // later skill without one) goes out, as before. With no pick, the app's level, never under the Min (EFR-15).
+      // later skill without one) goes out, as before. A prompt is routed only with a verdict, so a pick is always there.
       const held = e.index > 0 && heldThisTurn
-      const own = !held && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
-      const effort = held ? e.effort : (picked?.effort ?? (e.index === 0 ? e.effort : own))
+      const effort = held ? e.effort : (picked?.effort ?? e.effort)
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.
       void proof($, `request ${e.index}: ${e.model} -> ${to} at ${goesOutAt(e.index, effort, to) ?? effort ?? 'none'}`)
-      const by = !held && picked ? picked.by : effort !== e.effort ? 'rule' : 'app'
+      const by = !held && picked ? picked.by : 'app'
       const result = yield* send({ ...e, model: to, effort }, by, !held ? picked?.said : undefined)
       if (picked && picked.by !== 'manual' && result.usage) await tally($, picked.effort, result.usage)
       return result
