@@ -200,6 +200,16 @@ export function appliedEvent(t: WindowThread, seen: AppliedLevel | null, now: nu
   }
 }
 
+/**
+ * The record of a level in use that no answered turn shows: one a turn left without an answer (a hook stopped it after
+ * Codex took the level), or one another client set. Not a level that ran (the scorecard reads only decided and applied
+ * records), but who chose the level in use, for a --resume to read (codex.ts resumedFrom).
+ */
+export function setEvent(t: WindowThread, seen: AppliedLevel | null, now: number, turn?: string): Omit<AppliedEvent, 'applied'> & { set: AppliedLevel | null } {
+  const { applied, ...rest } = appliedEvent(t, seen, now, turn)
+  return { ...rest, set: applied }
+}
+
 /** A message of the conversation kept for the context: the last user message and the last reply are all it reads. */
 export function remember(t: WindowThread, role: 'user' | 'assistant', text: string): WindowThread {
   return { ...t, messages: [...t.messages, { role, text }].slice(-4) }

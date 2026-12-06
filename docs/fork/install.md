@@ -162,7 +162,7 @@ claude plugin install effortless@effortless-fork
 
 Auto がメッセージの水準を決めるたびに、その判定を1行の JSON で書き足す（EFR-13）。中身は `hooks/judge-core.ts` の `DecisionEvent` そのもので、水準・確率・かかった時間・トークン数だけを持つ。メッセージ・会話の文・キーは書かない。
 
-置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットの読み込みごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>-<読み込んだ時刻のミリ秒>.jsonl`。設定の保存・更新・`/reload-plugins` で plugin が読み込み直されると、同じチャットでも次のファイルに移る。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。`tools/codex-window.ts --resume` はこのファイルを読み、再開したスレッドの水準を判定役が選んだかどうかを知る（判定役の max なら、引き継がずに xhigh にするため）。
+置き場所は `$XDG_STATE_HOME/effortless/claude-code/` で、`XDG_STATE_HOME` が無ければ `/home/hadas/.local/state/effortless/claude-code/` になる。ファイルはチャットの読み込みごと・日ごと（UTC）に分かれ、名前は `<YYYY-MM-DD>-<チャットID>-<読み込んだ時刻のミリ秒>.jsonl`。設定の保存・更新・`/reload-plugins` で plugin が読み込み直されると、同じチャットでも次のファイルに移る。1つ上のフォルダには、Codex などの窓口クライアント（`tools/codex-window.ts` ほか）が書く `<harness>-events.jsonl` がある。`tools/codex-window.ts --resume` はこのファイルを読み、再開したスレッドの水準を誰が選んだかを知る（判定役の max なら引き継がずに xhigh にし、名指し・手で選んだ水準なら Min の外に保つため）。答えの無いターンのまま使われている水準と、別のクライアントが選んだ水準は `set` の行で書く（集計の `scorecard` は読まない）。何も効かなかったターン（答えが無く、水準も前のまま）の判定は、Codex が断ったターンと同じくターンの id を付けずに書き、再開では読まない。
 
 ```json
 {"v":1,"harness":"claude-code","session":"7f3c…","at":1796300000,"decided":"high","by":"jev","auto":true,"judge":{"ms":240,"tokens":530,"jev":{"choice":"high","sure":0.82,"continues_work":0.1,"needs_lookup":0.9,"p":{"low":0,"medium":0.12,"high":0.82,"xhigh":0.06,"max":0}},"leaned":"high","bounded":"high","capped":"high"}}

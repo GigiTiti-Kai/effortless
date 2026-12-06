@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { resumedFrom, threadFrom, took, turnEffort } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, setEvent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide, jevRequest } from '../hooks/judge-core.ts'
 
 const list = {
@@ -145,7 +145,8 @@ test("--resume: a max a judge chose here before is the judge's again, so no answ
   const down = { askJev: async () => ({ ok: false, status: 503, text: '' }), askHaiku: async () => undefined, sleep: () => new Promise(() => undefined), now: () => 0 }
   const resumed = threadFrom({ thread: { id: 'th' }, model: 'gpt-6.2-sol', reasoningEffort: 'max' }, list, 'medium')
   const line = (o) => JSON.stringify({ v: 1, harness: 'codex', session: 'th', at: 1, ...o })
-  // A decision is recorded with its turn's id once Codex started the turn; one Codex refused has none and never applied.
+  // A decision is recorded with its turn's id once Codex started the turn; one Codex refused, or one that took nothing
+  // (took), has none and never applied.
   const log = [line({ decided: 'max', by: 'jev', auto: true, turn: 't1' }), line({ applied: 'max', by: 'jev', turn: 't1' }), line({ decided: 'high', by: 'jev', auto: true }), line({ decided: null, by: 'none', auto: false, turn: 't3' }), 'cut sho'].join('\n')
   const t = resumedFrom(resumed, log)
   assert.equal(t.by, 'jev')
@@ -291,6 +292,16 @@ test("Min holds where the level in use passed (EFR-15): a go-ahead and a message
   assert.deepEqual(turnPlan(resumedFrom(atMedium, namedOverApp), none, min.floor), { carry: { effort: 'max' }, by: 'rule' })
   // A judge's choice of the same level is the judge's, as on the thread (sent).
   assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'low', by: 'jev', auto: true, turn: 't2' })].join('\n')).by, 'jev')
+  // A level in use that no answered turn shows is recorded as set (setEvent), never as applied (the scorecard counts
+  // none), and a --resume reads it as an applied one: a pick by hand that took on a turn a hook stopped, a level another
+  // client set (also around a turn under way, which records its own level), a set that did not take.
+  const picked = setEvent(sent(opened, { effort: 'low' }, 'manual'), 'low', 1000, 't1')
+  assert.deepEqual(picked, { v: 1, harness: 'codex', session: 'th', turn: 't1', at: 1, set: 'low', by: 'manual' })
+  assert.deepEqual(['by', 'held'].map(k => resumedFrom(atLow, JSON.stringify(picked))[k]), ['manual', true])
+  const setElsewhere = line({ set: 'low', by: 'manual' })
+  assert.equal(resumedFrom(atLow, [line({ applied: 'medium', by: 'app', turn: 't1' }), setElsewhere].join('\n')).by, 'manual')
+  assert.equal(resumedFrom(atLow, [setElsewhere, line({ applied: 'medium', by: 'app', turn: 't1' }), setElsewhere].join('\n')).by, 'manual')
+  assert.equal(resumedFrom(atLow, [...log.split('\n'), line({ decided: 'high', by: 'jev', auto: true, turn: 't2' }), line({ set: 'low', by: 'app', reverted: true, turn: 't2' })].join('\n')).by, 'named')
   // A go-ahead keeps a named level as it is, past Min and Max, and it stays named (also after --resume).
   for (const t of [sent(opened, { effort: 'low' }, 'named'), back]) {
     const kept = await decide(inputFor(ctx(t), 'go', { ...min, ceiling: 'high' }, true), down)

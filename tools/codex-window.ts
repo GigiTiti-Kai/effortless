@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 
 import { defaultFor, resumedFrom, threadFrom, took, turnEffort } from '../hooks/adapters/codex.ts'
 import type { ModelList } from '../hooks/adapters/codex.ts'
-import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, turnPlan } from '../hooks/adapters/window.ts'
+import { appliedEvent, command, inputFor, judgeable, ranAt, remember, restore, restoredBy, sent, setEvent, turnPlan } from '../hooks/adapters/window.ts'
 import { decide } from '../hooks/judge-core.ts'
 import { ask, judgePorts, logPath, nextLine, OPTIONS, record as recordTo, settingsFrom } from './window-judge.ts'
 
@@ -84,6 +84,8 @@ listeners.push(m => {
   const effort = s.effort ?? defaultFor(list, s.model)
   if (effort === t.effort && s.model === t.model) return
   t = { ...sent(t, {}, 'manual'), model: s.model, effort }
+  // For a --resume: no answered turn may follow (written again after a turn under way, which records its own level).
+  record(setEvent(t, effort, Date.now()))
   elsewhere++
   auto = false
   // The latest pick wins: one typed here and not sent yet, or the base an Auto off would put back, is dropped.
@@ -209,7 +211,8 @@ while (true) {
     console.log(`[effortless] ${picked} from the next message; Auto off (/auto on hands it back)`)
     continue
   }
-  // Records name the turn by Codex's own id (unique across resumes), known once the turn started.
+  // Records name the turn by Codex's own id (unique across resumes), known once the turn started; a decision for a turn
+  // Codex refused, or one that took nothing (took), names none.
   let decided: object | undefined
   let carry: { effort?: string } = {}
   let by: Parameters<typeof sent>[2]
@@ -268,12 +271,15 @@ while (true) {
     continue
   }
   if (seen !== undefined) {
-    // A turn the model never answered is not counted as run; the thread still holds the level for the next one.
-    if (turn.ran) record(appliedEvent(ranWith, seen, Date.now(), turn.id))
+    // A turn the model never answered is not counted as run; the thread still holds the level for the next one, recorded
+    // as set (setEvent) so a --resume reads who chose it.
+    record(turn.ran ? appliedEvent(ranWith, seen, Date.now(), turn.id) : setEvent(ranWith, seen, Date.now(), turn.id))
     // What ran is the level in use: a level that did not take is sent again when it is picked again. A level another
     // client set during the turn is newer than what the turn ran at, and stays.
     if (!changed) t = ranAt(t, before, seen)
   }
+  // A level another client set during the turn is newer than the one the turn ran at: recorded again after it.
+  if (changed) record(setEvent(t, t.effort, Date.now()))
 }
 quitting = true
 server.stdin.end()
