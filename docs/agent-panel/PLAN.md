@@ -113,7 +113,7 @@ definition's. Stop and report if the pane does not dock on desktop.
 
 Phase 1, observe only (MVP). State `agentPanel` (one record per agent) fed by `agent.spawn`, `tool.call`,
 `turn.step`, `turn.complete`. The pane as mockup (a) without picking: types, states, clocks, tokens, cost. Opens with
-`/effortless agents`, and by itself on the first spawn where it docks. Tests in `tests/effortless.test.ts` drive a
+`/effortless agents`, and by itself on the first spawn where it docks. Tests in `tests/effortless-2.test.ts` drive a
 fake spawn through the states.
 
 Phase 2, picking. Priors, the subagent judge question, apply model at spawn and effort per request, the "why" line,
