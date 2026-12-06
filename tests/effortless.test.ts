@@ -2222,12 +2222,25 @@ describe('Min (EFR-15)', () => {
     await $.tool.call({ tool: 'Skill', skill: 'plain' } as never)
     await c.at('t1', 3)
     await c.done('t1')
-    // A level named mid-turn stays outside the Min too.
+    // A level named mid-turn stays outside the Min too, and goes to the cheaper model (EFR-16).
     await c.typed('rename the other helper too')
     await c.at('t2', 0)
     await $.prompt.submit({ text: 'low effort please', wait: false, origin: { kind: 'composer' }, turnId: 't2' } as never)
     await c.at('t2', 1)
-    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['max', 'max', 'high', 'high', 'max', 'high'].map(e => `claude-sonnet-5-5 ${e}`))
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['max', 'max', 'high', 'high', 'max', 'low'].map(e => `claude-sonnet-5-5 ${e}`))
+  })
+
+  test('a routed prompt re-sends the pick', { options: { modelAuto: 'on' } } as never, async ($, on) => {
+    const c = chat($, on, 'claude-opus-5-5', '{"model":"sonnet","effort":"low","why":"edit"}')
+    on('tool.call', () => ({ result: 'ok', isError: false }) as never)
+    await c.typed('rename the helper and update its callers')
+    await c.at('t1', 0)
+    // After a break the app sends its own high: the judge's low goes out again.
+    await $.tool.call({ tool: 'ToolSearch', query: 'select:Read' } as never)
+    await c.at('t1', 1)
+    await $.prompt.submit({ text: 'medium effort from here', wait: false, origin: { kind: 'composer' }, turnId: 't1' } as never)
+    await c.at('t1', 2)
+    expect(c.sent.map(s => `${s.model} ${s.effort}`)).toEqual(['low', 'low', 'medium'].map(e => `claude-sonnet-5-5 ${e}`))
   })
 
   test('save mode caps how far Min raises', { options: { effortFloor: 'high' } } as never, async ($, on) => {

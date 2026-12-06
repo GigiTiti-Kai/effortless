@@ -4474,21 +4474,22 @@ Saved to ${out}.md and .json` }
     if (e.agentId === undefined && skillHold && !routed && typeof e.effort === 'string' && cacheSafe(e.model)) {
       return yield* send(skillHold !== e.effort ? { ...e, effort: skillHold } : e, 'skill')
     }
-    // The judge put this prompt on a cheaper model: each of its requests goes there, at the picked effort (on the first
-    // request only, like any effort change).
+    // The judge put this prompt on a cheaper model: each of its requests goes there, at the picked effort, re-sent at every
+    // request as on the chat's own model, so a break (ToolSearch, a message typed mid-turn) keeps the pick, or a level
+    // named mid-turn (EFR-16).
     if (e.agentId === undefined && routed && (await read($, isAuto))) {
       const to = MODELS.find(m => m.key === routed)!.id
       const picked = await read($, pick)
-      // A later request carries the app's own level, which a break makes go out: never under the Min (EFR-15), unless a
-      // skill's own level was loaded this turn (the app's level reads the skill's until the turn ends, also after a later
-      // skill without one) or the pick is a level named (or picked by hand) outside the Min.
-      const own = !heldThisTurn && (!picked || AUTO_BY.includes(picked.by)) && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
-      const effort = e.index === 0 ? (picked?.effort ?? e.effort) : own
+      // After a skill with its own level loaded this turn, the app's level (the skill's, until the turn ends, also after a
+      // later skill without one) goes out, as before. With no pick, the app's level, never under the Min (EFR-15).
+      const held = e.index > 0 && heldThisTurn
+      const own = !held && EFFORTS.includes(e.effort as Effort) ? bounded(e.effort as Effort, await raisedMin($), 'max') : e.effort
+      const effort = held ? e.effort : (picked?.effort ?? (e.index === 0 ? e.effort : own))
       // The same effort /effortless debug reports for this request (lastRequest, see sentNow).
       // shortcut: what a cheaper model is sent on a later request is not measured; check its transcript to be sure.
       void proof($, `request ${e.index}: ${e.model} -> ${to} at ${goesOutAt(e.index, effort, to) ?? effort ?? 'none'}`)
-      const by = e.index === 0 ? (picked?.by ?? 'app') : own !== e.effort ? 'rule' : 'app'
-      const result = yield* send({ ...e, model: to, effort }, by, e.index === 0 ? picked?.said : undefined)
+      const by = !held && picked ? picked.by : effort !== e.effort ? 'rule' : 'app'
+      const result = yield* send({ ...e, model: to, effort }, by, !held ? picked?.said : undefined)
       if (picked && picked.by !== 'manual' && result.usage) await tally($, picked.effort, result.usage)
       return result
     }
