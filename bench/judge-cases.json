@@ -1428,6 +1428,34 @@
     "low",
     "medium"
    ]
+  },
+  {
+   "id": "ds05",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: 設定画面の並べ方を一緒に考えたい\nassistant: 案は A: タブで分ける、B: 1ページに縦に並べる、の2つ。どっちが近い？",
+   "message": "じゃあBの方向で、権限ごとに見える項目が変わる所とデータの持ち方まで詰めて設計して",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "ds06",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Let's brainstorm how sync should work offline.\nassistant: Two options: last-write-wins, or a merge with conflict prompts. Which way do you lean?",
+   "message": "the merge one. now work out how conflicts on the same field should be resolved across three devices, edge cases included",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
   }
  ]
 }

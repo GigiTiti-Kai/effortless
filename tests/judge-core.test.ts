@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { type AppliedEvent, type DecisionEvent, type DecisionInput, decide, JUDGE_SYSTEM, jevRequest, PLAN_RULE, type Ports, parseVerdict, scorecard, sentOn, skillJudgeMessage } from '../hooks/judge-core'
 
 // The judge core on its own: no engine, only fake ports. Jev's replies have the shape TypeSafe sends.
-const jevReply = (choice: string, confidence: number, nouls: { cont?: number; look?: number; start?: number } = {}) =>
+const jevReply = (choice: string, confidence: number, nouls: { cont?: number; look?: number; start?: number; light?: number } = {}) =>
   JSON.stringify({
     model: 'jev-1.14.0',
     answers: {
@@ -11,6 +11,7 @@ const jevReply = (choice: string, confidence: number, nouls: { cont?: number; lo
       continues_work: { type: 'noul', noul: nouls.cont ?? 0.1 },
       needs_lookup: { type: 'noul', noul: nouls.look ?? 0.1 },
       starts_plan: { type: 'noul', noul: nouls.start ?? 0.1 },
+      light_reply: { type: 'noul', noul: nouls.light ?? 0.1 },
     },
     usage: { input_tokens: 1400, output_tokens: 90 },
   })
@@ -112,7 +113,7 @@ describe('judge core: Jev, then Haiku', () => {
     const body = asked.bodies[0] as { state: { current_effort: string; next_message: string }; questions: Record<string, unknown> }
     expect(body.state.current_effort).toBe('medium')
     expect(body.state.next_message).toBe('refactor the sync engine')
-    expect(Object.keys(body.questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup', 'starts_plan'])
+    expect(Object.keys(body.questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup', 'starts_plan', 'light_reply'])
   })
 })
 
@@ -310,6 +311,14 @@ describe('judge core: a settled plan and a skill load mid-turn', () => {
     const plan = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, start: 0.9 }))).p)
     expect(plan.effort).toBe('medium')
     expect(plan.event.judge?.jev?.starts_plan).toBe(0.9)
+  })
+
+  test('a light in-the-loop reply is not held by the continues-work floor; the lookup floor stays', async () => {
+    const at = (light: number, look = 0.1) => decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('low', 0.8, { cont: 0.9, light, look }))).p)
+    expect((await at(0.9)).effort).toBe('low')
+    expect((await at(0.1)).effort).toBe('xhigh')
+    expect((await at(0.9, 0.9)).effort).toBe('medium')
+    expect((await at(0.9)).event.judge?.jev?.light_reply).toBe(0.9)
   })
 
   test('a judgment at a skill load is not held by the continues-work floor; the lookup floor stays', async () => {

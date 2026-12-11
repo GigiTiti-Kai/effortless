@@ -130,6 +130,12 @@ export const JEV_NOULS = {
     instructions:
       'Does next_message ask the assistant to start carrying out a plan, spec or list of steps that already exists (written earlier in the conversation or in a file), rather than to discuss, design or correct it?',
   },
+  // A light reply in a back-and-forth (brainstorming, picking an option) wants a quick answer: no continues-work floor.
+  light_reply: {
+    type: 'noul',
+    instructions:
+      'Is next_message a light reply in a back-and-forth where the person reviews each answer, such as picking one of the options offered or asking for a few more ideas, rather than asking the assistant to go deeper, decide hard trade-offs, or work on its own?',
+  },
 }
 export const JEV_MODELS: Record<ModelKey, string> = {
   haiku: 'trivial questions, lookups, renames, chit-chat',
@@ -284,8 +290,8 @@ export function parseJevAnswer(text: string, current: Pick | null, carryOn = tru
   const model = MODEL_KEYS.find(k => k === answers?.model?.choice) ?? current?.model ?? 'sonnet'
   const sure = answers?.effort?.confidence ?? answers?.effort?.probabilities?.[chosen]
   // The continues-work floor holds a level only for work that goes on as it was: not at a skill load (carryOn false) nor
-  // for a message that starts carrying out a settled plan.
-  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5)
+  // for a message that starts carrying out a settled plan, nor for a light reply in a back-and-forth.
+  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5) && !((answers?.light_reply?.noul ?? 0) >= 0.5)
   const least = jevFloor('low', current?.effort, holds ? answers?.continues_work?.noul : undefined, answers?.needs_lookup?.noul)
   const floored = least !== 'low' ? { least } : {}
   const effort = EFFORTS.indexOf(chosen) < EFFORTS.indexOf(least) ? least : chosen
@@ -382,7 +388,7 @@ export type Ports = {
 }
 
 /** What Jev said, as numbers only: the record keeps no text. */
-export type JevSeen = { choice: Effort; sure?: number; continues_work?: number; needs_lookup?: number; starts_plan?: number; least?: Effort; p?: Partial<Record<Effort, number>> }
+export type JevSeen = { choice: Effort; sure?: number; continues_work?: number; needs_lookup?: number; starts_plan?: number; light_reply?: number; least?: Effort; p?: Partial<Record<Effort, number>> }
 
 /** One ask of the judges: the verdict, or why there is none. */
 export type Judged = {
@@ -438,6 +444,7 @@ function jevSeen(text: string, least: Effort | undefined): JevSeen {
   if (typeof a?.continues_work?.noul === 'number') seen.continues_work = a.continues_work.noul
   if (typeof a?.needs_lookup?.noul === 'number') seen.needs_lookup = a.needs_lookup.noul
   if (typeof a?.starts_plan?.noul === 'number') seen.starts_plan = a.starts_plan.noul
+  if (typeof a?.light_reply?.noul === 'number') seen.light_reply = a.light_reply.noul
   if (least) seen.least = least
   if (p) seen.p = Object.fromEntries(EFFORTS.filter(e => typeof p[e] === 'number').map(e => [e, p[e]]))
   return seen
