@@ -638,6 +638,32 @@ describe('running hot and judge down', () => {
     await band.unmount()
   })
 
+  test('a running-hot band closed in an earlier chat stays closed in a new one, read with no state write while drawing', async ($, on) => {
+    const kept = new Map<string, unknown>([['hotClosed', { window: `five_hour ${Math.round(Date.parse('2026-10-06T14:20:00Z') / 900_000)}`, percent: 84 }]])
+    on('store.get', (_$, e) => ({ value: kept.get(e.key) ?? null }) as never)
+    on('store.set', (_$, e) => {
+      kept.set(e.key, e.value)
+      return { value: undefined } as never
+    })
+    engine(on, {}, undefined, [], false)
+    const mocked = mock.clock(on)
+    on('session.usage', () => ({ value: { context: { tokens: 1000, window: 200_000, percent: 1 }, rateLimits: [
+      { kind: 'five_hour', percentUsed: 84, resetsAt: '2026-10-06T14:20:00Z' },
+      { kind: 'seven_day', percentUsed: 40 },
+    ] } }) as never)
+    on('ui.toast', () => ({ value: undefined }) as never)
+    await start($, on)
+    const guide = await $.ui.mount(DESK_BAND)
+    await guide.press({ key: 'setup-close' })
+    await guide.unmount()
+    await mocked.advance(16_000)
+    const band = await $.ui.mount(DESK_BAND)
+    expect(await drawn(band)).not.toContain('Running hot')
+    const debug = String((await $.command.run({ command: 'effortless', args: 'debug' })).text)
+    expect(debug).toContain('band error: none')
+    await band.unmount()
+  })
+
   test('a failing judge shows the judge-down band until it answers again', { options: { judge: 'auto' } } as never, async ($, on) => {
     engine(on, { TYPESAFE_API_KEY: 'k' })
     mock.clock(on)
