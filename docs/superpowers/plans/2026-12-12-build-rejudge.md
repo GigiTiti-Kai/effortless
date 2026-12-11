@@ -49,6 +49,12 @@
   - `export function skillJudgeMessage(skill: string, description: string, started: string, steps: readonly { label: string; status: string }[]): string`
   - `DecisionInput.skill?: string`（ターンの途中に読まれた表のスキルの名前。メッセージの判定では付けない）
   - `DecisionEvent.skill?: string`（`decide()` が `input.skill` をそのまま写す）
+  - `JEV_NOULS.starts_plan`: `{ type: 'noul', instructions: 'Does next_message ask the assistant to start carrying out a plan, spec or list of steps that already exists (written earlier in the conversation or in a file), rather than to discuss, design or correct it?' }`
+  - `parseJevAnswer(text, current, carryOn = true)`、`askJevOnce(message, current, context, withModel, ports, carryOn = true)`、`askJudges(message, current, context, settings, ports, carryOn = true)`: `carryOn` が偽のとき、または `starts_plan` の確率が 0.5 以上のときは、`jevFloor` に作業の続きの確率を渡さない（調べものの床は残す）。`decide()` は `input.skill` があるときに `carryOn` を偽にする
+  - `JevSeen.starts_plan?: number`（判定ログに残す）
+  - `skillJudgeMessage` は、手順の節を、そのターンを始めたメッセージの節より前に置き、メッセージは1000字で切る（Haiku への質問は全体を2000字で切るため、新しい情報の手順を先に置く）
+
+床を外す理由: 今の `jevFloor` は、作業の続きの確率が 0.5 以上なら今の水準まで上げる。Node で確かめると、今が xhigh・作業の続き 0.9 で Jev が medium と答えても、`decided xhigh (raised from medium)` になった。スキルの区切りと「このプランで実装して」は作業の続きと読まれるので、床を外さないと下がらない。
 
 設計書の提案は `JEV_EFFORTS` への追記だったが、`JEV_EFFORTS` は水準ごとの説明なので、どの水準にも掛かるこの1文は `JEV_TASK` に入れる。
 
@@ -75,6 +81,20 @@ test('skillJudgeMessage names the skill, the request that started the task and t
   expect(bare).not.toContain("The assistant's steps:")
 })
 
+test('an ordinary continuation keeps the current effort; a message that starts a settled plan does not', async () => {
+  const kept = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, start: 0.1 }))).p)
+  expect(kept.effort).toBe('xhigh')
+  const plan = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, start: 0.9 }))).p)
+  expect(plan.effort).toBe('medium')
+  expect(plan.event.judge?.jev?.starts_plan).toBe(0.9)
+})
+
+test('a judgment at a skill load is not held by the continues-work floor; the lookup floor stays', async () => {
+  const atSkill = (choice: string) => decide(input({ rules: false, bare: false, typed: '', skill: 'executing-plans', current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply(choice, 0.8, { cont: 0.9, look: 0.9 }))).p)
+  expect((await atSkill('medium')).effort).toBe('medium')
+  expect((await atSkill('low')).effort).toBe('medium')
+})
+
 test('a decision made at a skill load carries the skill in its record; a message decision does not', async () => {
   const { p } = ports(ok(jevReply('medium', 0.8)))
   const atSkill = await decide(input({ rules: false, bare: false, typed: '', skill: 'executing-plans' }), p)
@@ -84,7 +104,7 @@ test('a decision made at a skill load carries the skill in its record; a message
 })
 ```
 
-import に `JUDGE_SYSTEM`、`PLAN_RULE`、`jevRequest`、`skillJudgeMessage` を足す。
+import に `JUDGE_SYSTEM`、`PLAN_RULE`、`jevRequest`、`skillJudgeMessage` を足す。試験の `jevReply` に `start`（`starts_plan` の確率。省略時 0.1）を足す。skillJudgeMessage の試験の期待値は、手順の節が始めたメッセージの節より前に来る順に合わせる。
 
 - [ ] **Step 2: 試験が落ちることを確かめる**
 
@@ -99,14 +119,16 @@ Expected: 上の3本が FAIL（`PLAN_RULE` と `skillJudgeMessage` が無い、`
 ```text
 [Mid-task: the assistant just loaded the skill "<skill>" (<description>) and goes on with the work it starts. Judge the effort for the work from here on.]
 
-The request that started this task:
-<started>
-
 The assistant's steps:
 - [done] <label>
 - [doing] <label>
 - [todo] <label>
+
+The request that started this task:
+<started>
 ```
+
+- `JEV_NOULS` に `starts_plan` を足し、`parseJevAnswer`・`askJevOnce`・`askJudges` に `carryOn` を通す（Interfaces のとおり）。`jevSeen` は `starts_plan` も記録する
 
 - `DecisionInput` と `DecisionEvent` に `skill?: string` を足し、`made()` で `...(input.skill !== undefined ? { skill: input.skill } : {})` を写す
 
@@ -391,6 +413,8 @@ git commit -m "feat(phases): ターンの途中で表のスキルが読まれた
 
 日本語と英語を混ぜ、少なくとも2本は `context` にプランが承認済みであることを書く。
 
+`kind` が `skill` のケースを4本足す。`message` は `skillJudgeMessage` の出力と同じ形の文（作り例）で、`skill` に読まれたスキルの名前を書き、`current` は `{ "model": "opus", "effort": "xhigh" }`。同じ始めのメッセージで、残りの手順が決まりきったもの（`["low", "medium"]`）と、端の場合が起きやすいもの（`["high", "xhigh"]`）を2組作る。`BenchCase` に `skill?: string` を足し、`runBench` は `skill` のあるケースを `askJudges(…, carryOn = false)` で聞く（本番のスキルの区切りと同じく、作業の続きの床を掛けない）。
+
 - [ ] **Step 2: README と install.md を新しい動きに書き直す**
 
 - 段階の表の既定が `judge` であること、`judge` の行ではメッセージを判定役が判定し、ターンの途中で表のスキルが読まれたら聞き直すこと、固定の水準の行も書けること
@@ -440,6 +464,8 @@ Expected: 判定ログに `"skill":"executing-plans"` を持つ行が1行あり�
 Step 1 と同じ形で `/effortless bench` を送る。Jev を判定役に入れるには、`--settings` の `pluginConfigs` で worktree の plugin の id（Step 1 の `/effortless debug` か `~/.claude/plugins/store/` のファイル名で分かる）に `"options": {"judge": "jev"}` を渡す。鍵の扱いの前に `/home/hadas/dotfiles/claude/docs/runbooks/api-key-retrieval.md` を読む。鍵の値は表示しない。
 
 Expected: Task 4 で足した `plan` のケースで、簡単なものが low か medium、お金やデータの削除のものが xhigh か max に出る。外れたケースは、ケースの id と答えを PR の本文に書く。
+
+変える前の bench（`/home/hadas/research/llm-reasoning-effort/bench/effortless-bench-2026-12-11-17-32.md`、Jev 86%・Haiku 96%）と、`plan` 以外の種類も含めて全部比べる。`PLAN_RULE` は、1文目だけの版と全文の版の両方で回し、ほかの種類の点を下げずに `plan` と `skill` の点が高いほうを残す。回は数点ぶれるので、差が3点以内なら短いほう（1文目だけ）を選ぶ。
 
 - [ ] **Step 3: 全体の試験をもう一度回す**
 
