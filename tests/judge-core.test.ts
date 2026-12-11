@@ -321,6 +321,20 @@ describe('judge core: a settled plan and a skill load mid-turn', () => {
     expect((await at(0.9)).event.judge?.jev?.light_reply).toBe(0.9)
   })
 
+  test('a light reply lifts the floor only when Jev itself picks low: a pick that starts work keeps the current effort', async () => {
+    const got = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, light: 0.9 }))).p)
+    expect(got.effort).toBe('xhigh')
+  })
+
+  test('the light-reply cut is 0.5: at 0.5 the floor is off, at 0.49 and with no answer it holds', async () => {
+    const at = (light?: number) => decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('low', 0.8, { cont: 0.9, ...(light === undefined ? {} : { light }) }))).p)
+    expect((await at(0.5)).effort).toBe('low')
+    expect((await at(0.49)).effort).toBe('xhigh')
+    const bare = JSON.parse(jevReply('low', 0.8, { cont: 0.9 }))
+    delete bare.answers.light_reply
+    expect((await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(JSON.stringify(bare))).p)).effort).toBe('xhigh')
+  })
+
   test('a judgment at a skill load is not held by the continues-work floor; the lookup floor stays', async () => {
     const atSkill = (choice: string) => decide(input({ rules: false, bare: false, typed: '', skill: 'executing-plans', current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply(choice, 0.8, { cont: 0.9, look: 0.9 }))).p)
     expect((await atSkill('medium')).effort).toBe('medium')

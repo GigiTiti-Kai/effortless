@@ -1456,6 +1456,36 @@
     "high",
     "xhigh"
    ]
+  },
+  {
+   "id": "ds07",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: 設定画面を作り直したい。既存の画面と権限の仕組みはそのまま使う\nassistant: 作り方は A: タブで分ける、B: 1ページに縦に並べる、の2つ。どっちで作る？",
+   "message": "Bで進めて",
+   "ok": [
+    "medium",
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "ds08",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: We need to move the orders table to the new schema.\nassistant: Two ways: an online migration with dual writes, or a maintenance window. Which one should I build?",
+   "message": "online, go ahead",
+   "ok": [
+    "high",
+    "xhigh",
+    "max"
+   ]
   }
  ]
 }

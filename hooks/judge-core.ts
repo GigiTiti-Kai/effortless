@@ -114,7 +114,8 @@ export const JEV_EFFORTS: Record<Effort, { what: string; not_for: string; exampl
   },
 }
 export const JEV_EFFORT_FOCUS = 'Judge how much looking things up, tool use and planning the request needs, not how long or casual the message is.'
-// Two judgments code turns into floors (jevFloor): Jev keeps rules that read the state ("keep the current effort") badly.
+// Two judgments code turns into floors (jevFloor: continues_work, needs_lookup), and two that switch the continues-work
+// floor off (starts_plan, light_reply): Jev keeps rules that read the state ("keep the current effort") badly.
 export const JEV_NOULS = {
   continues_work: {
     type: 'noul',
@@ -134,7 +135,7 @@ export const JEV_NOULS = {
   light_reply: {
     type: 'noul',
     instructions:
-      'Is next_message a light reply in a back-and-forth where the person reviews each answer, such as picking one of the options offered or asking for a few more ideas, rather than asking the assistant to go deeper, decide hard trade-offs, or work on its own?',
+      'Does next_message only pick among ideas or names the assistant offered, or ask for a few more of them, with nothing to build, change, design further or work out on its own?',
   },
 }
 export const JEV_MODELS: Record<ModelKey, string> = {
@@ -244,7 +245,7 @@ export function carriesWork(texts: readonly string[]): string[] {
 }
 
 /**
- * The floors the two Nouls set (at 0.5 or more): carrying on with work under way keeps at least the current
+ * The floors continues_work and needs_lookup set (at 0.5 or more; starts_plan or light_reply at 0.5 switches the first off): carrying on with work under way keeps at least the current
  * effort, up to xhigh, and a message that needs looking things up gets at least medium. Max is never carried on: it
  * runs only when the judge picks it for the message itself (EFR-13 案C).
  */
@@ -290,8 +291,10 @@ export function parseJevAnswer(text: string, current: Pick | null, carryOn = tru
   const model = MODEL_KEYS.find(k => k === answers?.model?.choice) ?? current?.model ?? 'sonnet'
   const sure = answers?.effort?.confidence ?? answers?.effort?.probabilities?.[chosen]
   // The continues-work floor holds a level only for work that goes on as it was: not at a skill load (carryOn false) nor
-  // for a message that starts carrying out a settled plan, nor for a light reply in a back-and-forth.
-  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5) && !((answers?.light_reply?.noul ?? 0) >= 0.5)
+  // for a message that starts carrying out a settled plan, nor for a light reply in a back-and-forth that Jev itself
+  // rates low (a pick that starts work, rated higher, keeps the floor).
+  const light = (answers?.light_reply?.noul ?? 0) >= 0.5 && chosen === 'low'
+  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5) && !light
   const least = jevFloor('low', current?.effort, holds ? answers?.continues_work?.noul : undefined, answers?.needs_lookup?.noul)
   const floored = least !== 'low' ? { least } : {}
   const effort = EFFORTS.indexOf(chosen) < EFFORTS.indexOf(least) ? least : chosen
