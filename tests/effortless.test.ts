@@ -2485,6 +2485,32 @@ describe('judge benchmark', () => {
     expect(res.text).toContain('| always medium |')
     expect(Object.keys(written).some(p => p.endsWith('.md'))).toBe(true)
   })
+
+  test('/effortless bench asks Jev about a skill case with no continues-work floor, as at a real skill load', async ($, on) => {
+    engine(on, { TYPESAFE_API_KEY: 'k' })
+    mock.clock(on)
+    judgeSays(on, '{"model":"opus","effort":"medium","why":"x"}')
+    on('http.fetch', () => ({
+      value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers: { effort: { choice: 'medium', confidence: 0.8 }, continues_work: { noul: 0.9 }, needs_lookup: { noul: 0.1 }, starts_plan: { noul: 0.1 } }, usage: USAGE }) },
+    }) as never)
+    const at = (id: string, skill?: string) =>
+      ({ id, kind: 'k', current: { model: 'opus', effort: 'xhigh' }, message: 'carry on with the steps of the export plan please', ok: ['medium'], ...(skill ? { skill } : {}) })
+    const cases = { cases: [at('s', 'executing-plans'), at('m')] }
+    on('fs.read', (_$, e) => ({ value: String(e.path).endsWith('judge-cases.json') ? JSON.stringify(cases) : '' }) as never)
+    const written: Record<string, string> = {}
+    on('fs.write', (_$, e) => {
+      written[String(e.path)] = String(e.text)
+      return { value: undefined } as never
+    })
+    on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
+    on('command.register', () => ({ value: undefined }) as never)
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true } as never)
+    await $.command.run({ command: 'effortless', args: 'bench' })
+    const json = Object.entries(written).find(([p]) => p.endsWith('.json'))![1]
+    const jev = (JSON.parse(json).answers as { id: string; judge: string; effort: string }[]).filter(a => a.judge === 'jev')
+    expect(jev.find(a => a.id === 's')?.effort).toBe('medium')
+    expect(jev.find(a => a.id === 'm')?.effort).toBe('xhigh')
+  })
 })
 
 describe('short answers to a question', () => {

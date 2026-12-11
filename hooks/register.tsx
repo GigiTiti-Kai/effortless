@@ -913,7 +913,8 @@ async function checkHandoff($: EngineInterface, next: string) {
 
 // The judge benchmark (/effortless bench): labelled prompts in bench/judge-cases.json, each run through the same
 // pipeline a real prompt takes (a short follow-up keeps the current effort, anything else goes to a judge).
-export type BenchCase = { id: string; kind: string; holdout?: boolean; current: Pick; context?: string; message: string; ok: Effort[] }
+/** skill: the case is a judgment at that skill's load mid-turn, asked as one (no continues-work floor). */
+export type BenchCase = { id: string; kind: string; holdout?: boolean; current: Pick; context?: string; message: string; ok: Effort[]; skill?: string }
 export type BenchAnswer = { id: string; judge: string; effort?: Effort; by?: string; why?: string; sure?: number; model?: ModelKey; ms: number; tokens: number }
 
 /** Where an answer lands against the labels: right, too low (risks quality), too high (wastes), or no answer. */
@@ -1002,7 +1003,7 @@ async function runBench($: EngineInterface, cases: BenchCase[]): Promise<BenchAn
     judges.push([
       'jev',
       async c => {
-        const j = await askJudges(c.message, c.current, c.context ?? '', { ...(await judgeSettings($)), judge: 'jev' }, judgePorts($, key))
+        const j = await askJudges(c.message, c.current, c.context ?? '', { ...(await judgeSettings($)), judge: 'jev' }, judgePorts($, key), !c.skill)
         await afterJev($, j.verdict?.by === 'jev')
         return j
       },
