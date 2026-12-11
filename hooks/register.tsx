@@ -2882,7 +2882,11 @@ let lastUpdateCheck = 'not checked yet'
 /** public.json as it is on stable, read with git: a depth-1 fetch without file contents into a small repo of its own, then
  * the one file. Git has no cache in the way, unlike the host's web fetch, and works on the dev channel too. */
 async function latestFromGit($: EngineInterface): Promise<{ version: string; note: string } | undefined> {
-  const dir = `${$.plugin.root.replace(/[\\/]cache[\\/].*$/, '')}/data/effortless-release-check`
+  // Installed, the plugins folder's data/; run from a folder (--plugin-dir), the temp folder, so no repo it runs from
+  // gets an untracked git repo of its own (it kept a worktree from being removed).
+  const installed = /[\\/]cache[\\/]/.test($.plugin.root)
+  const base = installed ? `${$.plugin.root.replace(/[\\/]cache[\\/].*$/, '')}/data` : ((await envTmpdir($)) ?? (await envTemp($)) ?? '/tmp')
+  const dir = `${base}/effortless-release-check`
   const git = (...args: string[]) => $.process.run(['git', '-C', dir, ...args], { timeoutMs: 60_000 })
   if ((await git('rev-parse', '--git-dir').catch(() => null))?.exitCode !== 0) {
     await $.process.run(['git', 'init', '-q', dir], { timeoutMs: 30_000 })

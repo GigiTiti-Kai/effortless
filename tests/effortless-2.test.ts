@@ -2604,6 +2604,22 @@ describe('updates', () => {
     expect(w.ran.some(r => r.includes('fetch -q --depth 1 --filter=blob:none origin stable'))).toBe(true)
   })
 
+  test('run from a folder (--plugin-dir), the update check keeps its git cache in the temp folder, not in that folder', DESK, async ($, on) => {
+    const w = world(on, { installed: '1.0.1', latest: '1.0.1', git: JSON.stringify([{ version: '1.0.2', note: 'From git.' }]), env: { TMPDIR: '/tmp/fx' } })
+    await start($)
+    await settle()
+    await $.command.run({ command: 'effortless', args: 'settings' } as never)
+    const panel = await $.ui.mount({ plugin: 'effortless', surface: 'desktop', ...BAND })
+    await pastSetup(panel)
+    await $.command.run({ command: 'effortless', args: 'settings' } as never)
+    const again = await $.ui.mount({ plugin: 'effortless', surface: 'desktop', ...BAND })
+    await again.press({ key: 'settings-check-update' })
+    await settle()
+    const gitDirs = w.ran.filter(r => r.startsWith('git ')).map(r => r.split(' ').find(p => p.includes('effortless-release-check')))
+    expect(gitDirs.length).toBeGreaterThan(0)
+    expect(gitDirs.every(d => d === '/tmp/fx/effortless-release-check')).toBe(true)
+  })
+
   test('Check for updates looks again while an earlier Updated card is still up', DESK, async ($, on) => {
     const v = { installed: '1.0.0', latest: '1.0.1' }
     world(on, v)
