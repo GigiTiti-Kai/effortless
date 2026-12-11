@@ -1234,6 +1234,200 @@
     "high",
     "xhigh"
    ]
+  },
+  {
+   "id": "pl01",
+   "kind": "plan",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Can you write a plan for this?\nassistant: Here is the plan in docs/plan.md: 1) ... 2) ... 3) ... Does it look right?\nuser: Looks good, approved.",
+   "message": "OK, go ahead and carry out step 1 of the plan: rename the helper fmtDate to formatDate in src/utils/date.ts and update its two imports.",
+   "ok": [
+    "low",
+    "medium"
+   ]
+  },
+  {
+   "id": "pl02",
+   "kind": "plan",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Can you write a plan for this?\nassistant: Here is the plan in docs/plan.md: 1) ... 2) ... 3) ... Does it look right?\nuser: Looks good, approved.",
+   "message": "承認したプランどおりに、設定画面にダークモードの切り替えを足して。手順は docs/plans/dark-mode.md に全部書いてある。",
+   "ok": [
+    "medium"
+   ]
+  },
+  {
+   "id": "pl03",
+   "kind": "plan",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "Following docs/plans/logger.md, move all 40 calls of the old log() helper to the new logger.info() API. The plan lists every file; the call shape is the same everywhere.",
+   "ok": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "id": "pl04",
+   "kind": "plan",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "プラン docs/plans/timezone-bug.md の手順で、予約の日付が夏時間の切り替え日に1日ずれる不具合を直して。既存のテストも通るように。",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "pl05",
+   "kind": "plan",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Can you write a plan for this?\nassistant: Here is the plan in docs/plan.md: 1) ... 2) ... 3) ... Does it look right?\nuser: Looks good, approved.",
+   "message": "Now implement the whole plan end to end: the account deletion flow that removes the user's data and cancels their paid subscription. Verify it yourself before handing it back; I won't be around.",
+   "ok": [
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "id": "pl06",
+   "kind": "plan",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "docs/plans/notify.md のプランを実装して。注文が確定したら、顧客にメールと SMS を送る処理。",
+   "ok": [
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "id": "ds01",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Can you write a plan for this?\nassistant: Here is the plan in docs/plan.md: 1) ... 2) ... 3) ... Does it look right?\nuser: Looks good, approved.",
+   "message": "Wait, before building it: I think the plan's data model is wrong for multi-tenant accounts. Let's rethink how tenants and permissions should be modeled.",
+   "ok": [
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "id": "ds02",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "実装の前に、同期の仕組みの要件を考え直したい。オフラインで編集したときの衝突をどう扱うか、一緒に設計しよう。",
+   "ok": [
+    "high",
+    "xhigh",
+    "max"
+   ]
+  },
+  {
+   "id": "sk01",
+   "kind": "skill",
+   "skill": "executing-plans",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "[Mid-task: the assistant just loaded the skill \"executing-plans\" (Execute a written implementation plan task by task) and goes on with the work it starts. Judge the effort for the work from here on.]\n\nThe assistant's steps:\n- [done] Read the plan\n- [doing] Add the export button to the reports page\n- [todo] Write rows as CSV with the existing serializer\n- [todo] Add the button to the docs\n\nThe request that started this task:\nImplement the approved plan in docs/plans/csv-export.md: add a CSV export button to the reports page.",
+   "ok": [
+    "low",
+    "medium"
+   ]
+  },
+  {
+   "id": "sk02",
+   "kind": "skill",
+   "skill": "executing-plans",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "[Mid-task: the assistant just loaded the skill \"executing-plans\" (Execute a written implementation plan task by task) and goes on with the work it starts. Judge the effort for the work from here on.]\n\nThe assistant's steps:\n- [done] Read the plan\n- [doing] Stream the export so 1M-row reports do not run out of memory\n- [todo] Escape quotes, newlines and formulas in cells (CSV injection)\n- [todo] Handle time zones and non-ASCII names in the file\n\nThe request that started this task:\nImplement the approved plan in docs/plans/csv-export.md: add a CSV export button to the reports page.",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "sk03",
+   "kind": "skill",
+   "skill": "test-driven-development",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "[Mid-task: the assistant just loaded the skill \"test-driven-development\" (Write the failing test first, then the code) and goes on with the work it starts. Judge the effort for the work from here on.]\n\nThe assistant's steps:\n- [done] Read the plan\n- [doing] Add the refund button label\n- [todo] Change the button color to match the design\n\nThe request that started this task:\nプラン docs/plans/refund.md のとおりに、返金処理を実装して。",
+   "ok": [
+    "low",
+    "medium"
+   ]
+  },
+  {
+   "id": "sk04",
+   "kind": "skill",
+   "skill": "test-driven-development",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "message": "[Mid-task: the assistant just loaded the skill \"test-driven-development\" (Write the failing test first, then the code) and goes on with the work it starts. Judge the effort for the work from here on.]\n\nThe assistant's steps:\n- [done] Read the plan\n- [doing] Refund a partial amount and keep the ledger balanced\n- [todo] Make a retried refund request not pay out twice\n- [todo] Roll back the ledger when the payment provider fails\n\nThe request that started this task:\nプラン docs/plans/refund.md のとおりに、返金処理を実装して。",
+   "ok": [
+    "high",
+    "xhigh"
+   ]
+  },
+  {
+   "id": "ds03",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Let's brainstorm names for the new CLI flag.\nassistant: A few options: --dry, --preview, --plan. Which direction do you like?",
+   "message": "preview sounds good. any shorter ones like that?",
+   "ok": [
+    "low",
+    "medium"
+   ]
+  },
+  {
+   "id": "ds04",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: 設定画面の並べ方を一緒に考えたい\nassistant: 案は A: タブで分ける、B: 1ページに縦に並べる、の2つ。どっちが近い？",
+   "message": "Bかな。見出しの名前の案をいくつか出して",
+   "ok": [
+    "low",
+    "medium"
+   ]
   }
  ]
 }

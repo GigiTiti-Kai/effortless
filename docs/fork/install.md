@@ -175,7 +175,8 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 | `decided` | 決めた水準（`low`〜`max`）。判定役が答えず何も変えなかったときは `null` |
 | `by` | `jev`・`haiku`（判定役）、`rule`（相づち・お礼、判定役の max を xhigh にした、Min へ上げた）、`phase`（段階の表）、`named`（メッセージで水準を指定した）、`none`（判定役が答えなかった） |
 | `auto` | `named` と `none` 以外は `true` |
-| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・2つの床の確率・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準（Fable 5.2 へ xhigh で送ったときも、ここは判定役の max のまま。送った水準は state の `effort` に出る）、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
+| `skill` | ターンの途中で表のスキルが読まれ、判定役に聞き直したときだけ。読まれたスキルの名前 |
+| `judge` | 判定役に聞いたときだけ。`jev` は Jev の答え（選んだ水準・確からしさ・3つの問いの確率 `continues_work`・`needs_lookup`・`starts_plan`・水準ごとの確率 `p`）、`haiku` は Haiku が代わりに答えたときの水準、`leaned`・`bounded`・`capped` は寄せ・Min/Max・節約モードを順に掛けた後の水準（Fable 5.2 へ xhigh で送ったときも、ここは判定役の max のまま。送った水準は state の `effort` に出る）、`ms` と `tokens` は判定にかかった時間とトークン、`fallback` は Jev が答えなかった理由 |
 
 書き方の決まりは次のとおり。
 
@@ -186,13 +187,15 @@ Auto がメッセージの水準を決めるたびに、その判定を1行の J
 
 メッセージの判定のほかに、判定役を通らずに水準が決まった次の場合も、同じ形（`judge` の無い行）で書く。
 
-- スキルの読み込みで段階が始まったとき（`/brainstorming` のように打ったときも、Skill ツールで読まれたときも）。`by` は `phase`
-- 段階の途中で、誰も打っていないターン（subagent の知らせなど）が始まったとき。`by` は `phase`
+- 固定の水準の行のスキルの読み込みで段階が始まったとき（`/brainstorming` のように打ったときも、Skill ツールで読まれたときも）。`by` は `phase`
+- 固定の水準の段階の途中で、誰も打っていないターン（subagent の知らせなど）が始まったとき。`by` は `phase`
 - 途中で打ったメッセージが自分のターンを始めたとき。名指しなら `named`、相づち・お礼なら `rule`、段階なら `phase`
 - 段階の表にあるスキルと一緒に水準を名指しして打ったとき。`by` は `named`
 - 判定役が決めなかったターンの始まりで、今の水準（Auto の水準、無ければアプリの水準）が設定の Min より低く、Min に上げたとき。`by` は `rule`
 
-このため、集計の `decisions` は打った入力の数と一致しない。段階の表のスキルが読まれるたびと、段階中に誰も打っていないターンが始まるたびに1行増える。
+`judge` の行（既定）のスキルがターンの途中で読まれたときは、判定役に聞き直した行（`judge` と `skill` のある行）を書く。
+
+このため、集計の `decisions` は打った入力の数と一致しない。段階の表のスキルが読まれるたびと、固定の段階中に誰も打っていないターンが始まるたびに1行増える。
 
 記録しないものもある。実際に送った effort は記録しない。正本はトランスクリプトの `api-request` 行のまま。Haiku のチャット（effort が無い）と、Auto をモデルにだけ使っているとき（effort を変えない）も書かない。subagent の仕事の判定も書かない。ターンの途中で打った名指しは、打った時点では書かない。そのメッセージが自分のターンを始めたときは、そのターンの行（`named`）として書く。次に打ったメッセージに持ち越されたときは、そのメッセージの判定の行が1行書かれる。
 
@@ -267,7 +270,7 @@ weighted cost in all: 553722, per typed prompt: 27686
 | 入力 | 送られる effort |
 | --- | --- |
 | 「Use high effort」「max effort」のように水準を名指し | その水準（判定役は呼ばない） |
-| 段階の中（段階の表のスキルが読まれた後） | その段階の水準（判定役は呼ばない）。相づちも同じ |
+| 固定の水準の段階の中（その行のスキルが読まれた後） | その段階の水準（判定役は呼ばない）。相づちも同じ。既定の表は全部 `judge` の行なので、この行は表を書き換えたときだけ |
 | 「ok」「はい」「続けて」などの相づち | セッションの effort（判定役は呼ばない）。設定の Min より低ければ Min、Max より高ければ Max。ただし Claude の直前の返答が質問で終わっていたときは、相づちでも判定役が決める |
 | 「ありがとう」だけ | low（設定の Min が上ならその Min） |
 | それ以外 | 判定役が決めた水準。設定 `judge` が `jev`、または `auto` で TypeSafe の鍵があるときは Jev が答える（0.2秒ほど）。Jev が落ちた・3秒で答えない・読めない答えを返したときだけ Haiku が代わる。`haiku`（既定）なら Haiku が答える（約1秒待つ） |
@@ -289,21 +292,47 @@ effortless は、選んだ effort をすべてのリクエストに付けて送�
 
 区切りでは、何もしなければアプリがセッションの effort に戻る。effortless が選んだ水準を当て直すので、戻らない。
 
+区切りでしか水準が変わらないのは、API の決まりでもある。Anthropic の per-message effort の docs（https://platform.claude.com/docs/en/build-with-claude/effort-per-message ）は「A user turn that holds only tool_result blocks doesn’t count as new input.」と書いている。ツールの結果だけを返すリクエストは新しい入力に数えないので、新しい水準はそこでは始まらず、次に新しい入力（打った文やスキルの本文）が入ったところで始まる。
+
+段階で effort を変えるやり方には先行の例がある。
+
+- Codex は `plan_mode_reasoning_effort` で、Plan mode だけ effort を上書きできる
+- Claude Code の `opusplan` は、plan mode では Opus、実行では Sonnet に切り替える（effort ではなくモデルを変える）
+
 段階の表（設定 `phases`）は次のとおり。スキルの名前は、プラグイン名（`superpowers:`）を付けても付けなくても当たる。
 
 | 段階 | 水準 | スキル |
 | --- | --- | --- |
-| design（設計） | xhigh | brainstorming、grill-with-docs、grilling、writing-plans、plan-review-loop |
-| build（実装） | medium | executing-plans、subagent-driven-development、test-driven-development、split-exec |
-| check（確認） | high | requesting-code-review、code-review、verification-before-completion |
+| design（設計） | judge | brainstorming、grill-with-docs、grilling、writing-plans、plan-review-loop |
+| build（実装） | judge | executing-plans、subagent-driven-development、test-driven-development、split-exec |
+| check（確認） | judge | requesting-code-review、code-review、verification-before-completion |
+
+水準が `judge` の行（既定）は、決まった水準を持たない。
+
+- メッセージは段階の中でもいつもどおり判定役が判定する。`/brainstorming` のように打ったときも、その文を1回判定する
+- ターンの途中で表のスキルが読まれると、判定役に聞き直す。判定役が読むのは、読まれたスキル、Claude の手順の一覧（TodoWrite・タスク）、そのターンを始めたメッセージで、「ここから先の作業」の水準を答える。その答えが、スキルの区切りの直後のリクエストから効く。聞き直しでは「作業の続きなら今の水準以上」の床を掛けない（掛けると今の水準から下がらないため）。調べものが要る仕事の床（medium 以上）は残す
+- 判定役は、すでにあるプランの実行を、設計の難しさではなく、手順の難しさと間違えたときの損で判定する。公式の基準に合わせ、決まりきった手順は medium、1か所の小さな変更は low、確かめが大事な仕事や端の場合が起きやすい仕事（既存のコードの不具合、移行、データを消す・送る・お金を動かす処理）は high 以上にする。メッセージがすでにあるプランの実行を頼むものなら（Jev の `starts_plan` の確率が 0.5 以上）、作業の続きの床を掛けない
+- 判定役が答えなかったときは、水準を変えない
+- 聞き直しは、Auto が off のとき、Haiku のチャット、Auto が休むモデルではしない。subagent が読んだスキルと `context: fork` のスキルでもしない
+
+水準を書いた行（`build=medium: …` のような固定の行）も書ける。
 
 - 表のスキルが読まれると、その場で段階の水準に切り替わる（ターンの途中でも）。段階は、表の別の段階のスキルが読まれるまで、そのチャットの中で続く。表にないスキル（memory-recall など、Claude が自分で読むものが多い）では変わらない。段階を抜けて判定役に戻すには、新しいチャットを開く
 - `/brainstorming` のように打ったときも同じ。判定役は呼ばない
-- 段階の中でも、メッセージで水準を名指しすれば（「Use low effort」）そちらが勝つ。名指ししたターンの途中で表のスキルが読まれたときは、そのターンは名指しの水準のまま、次のメッセージから段階の水準になる
-- Min・Max・save mode は段階の水準にもかかる
+
+どちらの行でも次は同じ。
+
+- 段階の中でも、メッセージで水準を名指しすれば（「Use low effort」）そちらが勝つ。名指ししたターンの途中で表のスキルが読まれたときは、そのターンは名指しの水準のまま、次のメッセージから段階の水準（`judge` の行なら判定役）になる
+- Min・Max・save mode は段階の水準と判定役の答えにもかかる
 - スキルの設定欄に `effort:` があれば、表より設定欄が勝つ。その水準がそのターンの終わりまで続き、区切りでもその水準を当て直す（後から設定欄のないスキルが読まれたら、選んだ水準に戻す）。段階は変わらない。このとき Auto は切れない
 - 新しいチャット（`/clear` を含む）は段階なしで始まる
-- 表を変えるときは `/home/hadas/.claude/settings.json` の `pluginConfigs` → `effortless@effortless-fork` → `options` に `"phases": "design=max: brainstorming, writing-plans; build=medium: executing-plans"` のように書く（`名前=水準: スキル, スキル` を `;` で区切る）。`"phases": "off"` で段階を止める。新しいチャットから効く
+- 表を変えるときは `/home/hadas/.claude/settings.json` の `pluginConfigs` → `effortless@effortless-fork` → `options` に `"phases": "design=max: brainstorming, writing-plans; build=medium: executing-plans"` のように書く（`名前=水準: スキル, スキル` を `;` で区切る。水準には `judge` も書ける）。`"phases": "off"` で段階を止める。新しいチャットから効く
+
+ターンの途中で表のスキルを読ませるには、CLAUDE.md や委任文に次のように書いておく。
+
+```text
+実装に入る前に、superpowers の executing-plans スキルを Skill ツールで読む。プランが無い小さな変更なら読まなくてよい。
+```
 
 ### 知っておくこと
 
@@ -312,7 +341,7 @@ effortless は、選んだ effort をすべてのリクエストに付けて送�
 | Update のカードが出た | 上流 HeyCubit の新しい版の知らせ。押しても `claude plugin update` が「already at the latest version」で終わるので中身は変わらない（CLI で確かめた）。カードには「Installed. Open a new chat…」と出る見込み（コードから読んだ動きで、カードは試していない）。「Later」で閉じる。24時間後にまた出るので、そのたびに閉じる |
 | `/effort` で自分で変えた | Auto が切れ、以後のチャットでも切れたまま。`/effortless auto` で戻す |
 | subagent の effort | 既定（Helpers off）では書き換えない。アプリの値のまま |
-| subagent の完了の知らせで始まるターン | 段階の中なら段階の水準、そうでなければ直前に選んだ effort で送られる（入力が無いので判定役は呼ばない）。ただし判定役が選んだ max は xhigh にする |
+| subagent の完了の知らせで始まるターン | 固定の水準の段階の中なら段階の水準、そうでなければ直前に選んだ effort で送られる（`judge` の段階でも。入力が無いので判定役は呼ばない）。ただし判定役が選んだ max は xhigh にする |
 | work board のエージェント | user スコープに入れると、エージェントのチャットでも effortless が動き、最初のリクエストの effort を書き換える |
 
 ## 7. 既知の問題（導入の妨げになるか）

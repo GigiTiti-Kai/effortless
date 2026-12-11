@@ -1111,16 +1111,16 @@ describe('helpers', () => {
     expect(jevFloor('low', 'medium', undefined, undefined)).toBe('low')
   })
 
-  test('jevRequest: no current_model, criteria with examples, two Nouls; the model question only when asked for', () => {
+  test('jevRequest: no current_model, criteria with examples, three Nouls; the model question only when asked for', () => {
     const current = { model: 'opus' as const, effort: 'medium' as const, why: '', by: 'manual' as const }
     const body = jevRequest('次のやつも頼む', current, 'user: x', false)
     expect(Object.keys(body.state)).toEqual(['task', 'current_effort', 'recent_conversation', 'next_message'])
     expect(body.state.task).not.toContain('one step lower on Opus')
     expect(body.state.task).not.toContain('needs no tools is low')
-    expect(Object.keys(body.questions)).toEqual(['effort', 'continues_work', 'needs_lookup'])
+    expect(Object.keys(body.questions)).toEqual(['effort', 'continues_work', 'needs_lookup', 'starts_plan'])
     expect(body.questions.effort.criteria.medium.examples).toContain('Is the staging DB still on the old schema?')
     expect(body.questions.continues_work.type).toBe('noul')
-    expect(Object.keys(jevRequest('x', current, '', true).questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup'])
+    expect(Object.keys(jevRequest('x', current, '', true).questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup', 'starts_plan'])
   })
 })
 
@@ -1637,9 +1637,9 @@ describe('judge choice (plugin settings)', () => {
       theme: 'violet',
       appearance: 'auto',
       phases: [
-        { name: 'design', effort: 'xhigh', skills: ['brainstorming', 'grill-with-docs', 'grilling', 'writing-plans', 'plan-review-loop'] },
-        { name: 'build', effort: 'medium', skills: ['executing-plans', 'subagent-driven-development', 'test-driven-development', 'split-exec'] },
-        { name: 'check', effort: 'high', skills: ['requesting-code-review', 'code-review', 'verification-before-completion'] },
+        { name: 'design', effort: 'judge', skills: ['brainstorming', 'grill-with-docs', 'grilling', 'writing-plans', 'plan-review-loop'] },
+        { name: 'build', effort: 'judge', skills: ['executing-plans', 'subagent-driven-development', 'test-driven-development', 'split-exec'] },
+        { name: 'check', effort: 'judge', skills: ['requesting-code-review', 'code-review', 'verification-before-completion'] },
       ],
     })
     expect(readConfig({ swampAt: '20' })).toMatchObject({ swampAt: 20 })
@@ -2484,6 +2484,32 @@ describe('judge benchmark', () => {
     expect(res.text).toContain('| haiku | 100% |')
     expect(res.text).toContain('| always medium |')
     expect(Object.keys(written).some(p => p.endsWith('.md'))).toBe(true)
+  })
+
+  test('/effortless bench asks Jev about a skill case with no continues-work floor, as at a real skill load', async ($, on) => {
+    engine(on, { TYPESAFE_API_KEY: 'k' })
+    mock.clock(on)
+    judgeSays(on, '{"model":"opus","effort":"medium","why":"x"}')
+    on('http.fetch', () => ({
+      value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers: { effort: { choice: 'medium', confidence: 0.8 }, continues_work: { noul: 0.9 }, needs_lookup: { noul: 0.1 }, starts_plan: { noul: 0.1 } }, usage: USAGE }) },
+    }) as never)
+    const at = (id: string, skill?: string) =>
+      ({ id, kind: 'k', current: { model: 'opus', effort: 'xhigh' }, message: 'carry on with the steps of the export plan please', ok: ['medium'], ...(skill ? { skill } : {}) })
+    const cases = { cases: [at('s', 'executing-plans'), at('m')] }
+    on('fs.read', (_$, e) => ({ value: String(e.path).endsWith('judge-cases.json') ? JSON.stringify(cases) : '' }) as never)
+    const written: Record<string, string> = {}
+    on('fs.write', (_$, e) => {
+      written[String(e.path)] = String(e.text)
+      return { value: undefined } as never
+    })
+    on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
+    on('command.register', () => ({ value: undefined }) as never)
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true } as never)
+    await $.command.run({ command: 'effortless', args: 'bench' })
+    const json = Object.entries(written).find(([p]) => p.endsWith('.json'))![1]
+    const jev = (JSON.parse(json).answers as { id: string; judge: string; effort: string }[]).filter(a => a.judge === 'jev')
+    expect(jev.find(a => a.id === 's')?.effort).toBe('medium')
+    expect(jev.find(a => a.id === 'm')?.effort).toBe('xhigh')
   })
 })
 
