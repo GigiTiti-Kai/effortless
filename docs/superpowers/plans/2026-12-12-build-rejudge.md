@@ -43,8 +43,9 @@
 
 **Interfaces:**
 - Produces:
-  - `export const PLAN_RULE: string`。値は次の1文で、`JUDGE_SYSTEM` と `JEV_TASK` の両方に入れる:
-    `When a plan or spec already exists and the message asks to carry it out, judge how hard its steps are to carry out and what a mistake in them would cost, not how hard the plan was to design.`
+  - `export const PLAN_RULE: string`。値は次の文で、`JUDGE_SYSTEM` と `JEV_TASK` の両方に入れる:
+    `When a plan or spec already exists and the message asks to carry it out, judge how hard its steps are to carry out and what a mistake in them would cost, not how hard the plan was to design. A detailed plan narrows the work: routine, well-specified steps are usually medium and one small change is low; steps where verification matters or edge cases are likely (fixing a bug in existing code, a migration, anything that deletes data, sends messages or moves money) are high or more.`
+    根拠（`/home/hadas/research/llm-reasoning-effort/` に保存した公式の原文）: Anthropic の Effort の docs の Sonnet 5.5 の節「start with medium for well-specified tasks and move to high for harder or longer ones」、Claude Code の docs の水準の表（medium は範囲のはっきりした新しい機能の実装、high は確かめが大事な仕事や端の場合が起きやすい仕事）、Anthropic の技術ブログ「given this spec, the models behaved much more similarly」
   - `export function skillJudgeMessage(skill: string, description: string, started: string, steps: readonly { label: string; status: string }[]): string`
   - `DecisionInput.skill?: string`（ターンの途中に読まれた表のスキルの名前。メッセージの判定では付けない）
   - `DecisionEvent.skill?: string`（`decide()` が `input.skill` をそのまま写す）
@@ -379,12 +380,23 @@ git commit -m "feat(phases): ターンの途中で表のスキルが読まれた
 
 - [ ] **Step 1: bench に作り例を足す**
 
-`kind` が `plan` のケースを5本、`design` のケースを2本足す。どれも作り例で、`current` は `{ "model": "opus", "effort": "xhigh" }`。`plan` のうち簡単なもの（手順が全部書いてある1か所の変更）は `ok: ["low", "medium"]`、40か所の呼び出しの移し替えのような大きいが決まった作業は `["medium", "high"]`、お金やデータの削除を端から端まで作って確かめるものは `["xhigh", "max"]`。`design` は `["high", "xhigh", "max"]`。日本語と英語を混ぜ、少なくとも2本は `context` にプランが承認済みであることを書く。
+`kind` が `plan` のケースを6本、`design` のケースを2本足す。どれも作り例で、`current` は `{ "model": "opus", "effort": "xhigh" }`。水準の付け方は、Claude Code の docs の水準の表と Anthropic の Effort の docs に合わせる:
+- 手順が全部書いてある1か所の小さな変更（名前の変更など）: `["low", "medium"]`
+- 範囲のはっきりした新しい機能を、承認済みのプランどおりに作る: `["medium"]`
+- 40か所の呼び出しの移し替えのような、大きいが決まった作業: `["medium", "high"]`
+- 既存のコードの不具合をプランどおりに直す（端の場合が起きやすい）: `["high", "xhigh"]`
+- お金やデータの削除を端から端まで作り、自分で確かめてから渡す: `["xhigh", "max"]`
+- 外へメッセージを送る処理のプランを実装する: `["high", "xhigh", "max"]`
+- `design`（要件や設計を考え直す）: `["high", "xhigh", "max"]`
+
+日本語と英語を混ぜ、少なくとも2本は `context` にプランが承認済みであることを書く。
 
 - [ ] **Step 2: README と install.md を新しい動きに書き直す**
 
 - 段階の表の既定が `judge` であること、`judge` の行ではメッセージを判定役が判定し、ターンの途中で表のスキルが読まれたら聞き直すこと、固定の水準の行も書けること
 - 誰も打っていないターンは直前の水準で送り、判定役の max は xhigh に下げること
+- install.md の「区切りと段階」に、区切りでしか水準が変わらない理由の公式の説明を足す。Anthropic の per-message effort の docs は「A user turn that holds only tool_result blocks doesn’t count as new input.」と書いており、新しい水準はツールの結果だけのターンでは始まらない。リンク: https://platform.claude.com/docs/en/build-with-claude/effort-per-message
+- 同じ節に、段階で effort を変える先行の例として、Codex の `plan_mode_reasoning_effort` と Claude Code の `opusplan` を1行ずつ書く
 - CLAUDE.md や委任文に書く文例（install.md に置く）:
 
 ```text
