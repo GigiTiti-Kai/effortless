@@ -494,7 +494,7 @@ async function rejudgeAtSkill($: EngineInterface, skill: string): Promise<Effort
   const name = bareSkill(skill)
   const inUse = await sessionModel($)
   const description = (await $.command.list().catch(() => [])).find(c => c.name === name)?.description ?? ''
-  const steps = ((await read($, agentSteps)) ?? []).map(s => ({ label: s.label, status: s.status }))
+  const steps = stepsEpoch === chatEpoch ? ((await read($, agentSteps)) ?? []).map(s => ({ label: s.label, status: s.status })) : []
   const before = (await read($, pick))?.effort ?? 'medium'
   const d = await decide(
     {
@@ -2467,6 +2467,9 @@ let firstDrawLogged = false
 let drawsTimed = 0
 let lastRenderError = ''
 let sessionStarted = 0
+// Which chat the steps list was written in: a judge at a skill load reads only this chat's steps (not across /clear).
+let chatEpoch = 0
+let stepsEpoch = -1
 // The settings saved in the store (savedSettings) are in config: session.start read them, or a request of this load
 // did before it (loadSaved). A read that failed leaves it false, so the next one tries again.
 let savedLoaded = false
@@ -4009,9 +4012,10 @@ export const register: Register = (on, options) => {
   })
   on('session.start', async ($, e, next) => {
     sessionStarted = Date.now()
-    // A phase is this chat's: a new one (or /clear) starts with none. So are the steps a judge reads at a skill load.
+    // A phase is this chat's: a new one (or /clear) starts with none. So are the steps a judge reads at a skill load
+    // (marked by chat, not cleared here: a state write while the first band draws is denied).
     phaseNow = null
-    void update($, agentSteps, () => null).catch(() => undefined)
+    chatEpoch++
     skillHold = null
     heldThisTurn = false
     namedThisTurn = false
@@ -4792,6 +4796,7 @@ Saved to ${out}.md and .json` }
     const ok = !('deny' in result && result.deny) && !result.isError
     if (ok && touch) await fileTouched($, touch.path, touch.edited, id ?? 'main').catch(() => undefined)
     if (ok && id === undefined && isList) {
+      stepsEpoch = chatEpoch
       if (e.tool === 'TodoWrite') await update($, agentSteps, () => stepsFromTodos(e.todos))
       else if (e.tool === 'TaskCreate') {
         const taskId = (result.result as { task?: { id?: string } } | undefined)?.task?.id
