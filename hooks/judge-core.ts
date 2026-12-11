@@ -12,6 +12,10 @@ export const MODEL_KEYS: ModelKey[] = ['haiku', 'sonnet', 'opus', 'fable']
 
 export const JEV_TIMEOUT_MS = 3000
 
+/** How a judge rates carrying out a plan that already exists (official guidance: medium for well-specified agentic work, high where verification or edge cases matter). */
+export const PLAN_RULE =
+  'When a plan or spec already exists and the message asks to carry it out, judge how hard its steps are to carry out and what a mistake in them would cost, not how hard the plan was to design. A detailed plan narrows the work: routine, well-specified steps are usually medium and one small change is low; steps where verification matters or edge cases are likely (fixing a bug in existing code, a migration, anything that deletes data, sends messages or moves money) are high or more.'
+
 export const JUDGE_SYSTEM = `You choose which Claude model and reasoning effort an agentic assistant (it reads files, runs tools and edits things, not only code) should use for the user's next message. Pick the cheapest pair that will still do the job well.
 
 Models, cheapest first:
@@ -25,6 +29,8 @@ Effort: low for quick answers, medium for normal work, high for hard problems, x
 Effort is relative to the model in use ("Current" names it): a stronger model needs less effort for the same job. Opus at medium does about what Sonnet does at high, and Fable is stronger again. So for one and the same task pick one step lower on Opus than on Sonnet, and lower still on Fable; on Sonnet, go one step higher for hard work than you would on Opus.
 
 Judge the SCOPE and the amount of work, not whether it is code. A short message can ask for a lot: "go through my whole drive and clean it up", "review the entire repo", "migrate everything" are big, multi-step, tool-heavy jobs where mistakes are costly: never low, usually high. Low is only for answers that need no tools and no planning.
+
+${PLAN_RULE}
 
 If the message answers a question in the assistant's last reply (picks an option, says which one, confirms a plan), judge only the work that answer starts, as the reply describes it, not the length of the answer and not the work done before the question: "B" can mean "build the complicated section B" (high), while "yes" or "no" to one small action ("should I archive this?", "delete the old ones too?") is low, and picking a value for one setting (a log level, a colour, a font) is low. But picking which way to build something ("option 1", "the same shapes", "B") starts that build: judge the build. Approving a whole plan or several steps takes the effort of that plan. A plain "yes", "ok" or "do it" after "Is that OK? Then I'll build X" or "Should I build X?" approves building X: judge X, not the word.
 
@@ -118,6 +124,12 @@ export const JEV_NOULS = {
     type: 'noul',
     instructions: 'To respond well, must the assistant look at something outside the message: files, code, logs, command output, the web?',
   },
+  // A hand-over of a settled plan continues the conversation but starts new work: the continues-work floor is off for it.
+  starts_plan: {
+    type: 'noul',
+    instructions:
+      'Does next_message ask the assistant to start carrying out a plan, spec or list of steps that already exists (written earlier in the conversation or in a file), rather than to discuss, design or correct it?',
+  },
 }
 export const JEV_MODELS: Record<ModelKey, string> = {
   haiku: 'trivial questions, lookups, renames, chit-chat',
@@ -134,7 +146,8 @@ export const JEV_TASK =
   'not the work before the question: yes/no to one small action, or picking a value for one setting (a log level, a colour), is low; picking which way to build something starts that build, so judge the build; ' +
   'approving a whole plan takes the effort of that plan; a plain yes to "Then I will build X" means judge X. Thanks or a closing remark with no new request is low. ' +
   '"think hard", "ultrathink" or "be thorough" means ' +
-  'at least high; "quick question" means low.'
+  'at least high; "quick question" means low. ' +
+  PLAN_RULE
 
 const LEVEL_WORD = '(low|medium|high|xhigh|x-high|extra[- ]high|max|maximum)'
 const NAMED_LEVEL = new RegExp(`\\b${LEVEL_WORD}\\s+effort\\b|\\beffort(?:\\s+level)?\\s*(?:[:=]|to|at|of|on)?\\s*${LEVEL_WORD}\\b|\\bxhigh\\b`, 'gi')
@@ -256,7 +269,7 @@ export function leanedVerdict(verdict: Pick, bias: number): Effort {
 }
 
 /** Jev's answer as a verdict: its effort raised to the Nouls' floors, which it keeps as least. The model is Jev's only when it was asked. */
-export function parseJevAnswer(text: string, current: Pick | null): { model: ModelKey; effort: Effort; why: string; sure?: number; least?: Effort } | undefined {
+export function parseJevAnswer(text: string, current: Pick | null, carryOn = true): { model: ModelKey; effort: Effort; why: string; sure?: number; least?: Effort } | undefined {
   let json: Record<string, unknown>
   try {
     json = JSON.parse(text)
@@ -270,7 +283,10 @@ export function parseJevAnswer(text: string, current: Pick | null): { model: Mod
   if (!chosen || !EFFORTS.includes(chosen)) return undefined
   const model = MODEL_KEYS.find(k => k === answers?.model?.choice) ?? current?.model ?? 'sonnet'
   const sure = answers?.effort?.confidence ?? answers?.effort?.probabilities?.[chosen]
-  const least = jevFloor('low', current?.effort, answers?.continues_work?.noul, answers?.needs_lookup?.noul)
+  // The continues-work floor holds a level only for work that goes on as it was: not at a skill load (carryOn false) nor
+  // for a message that starts carrying out a settled plan.
+  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5)
+  const least = jevFloor('low', current?.effort, holds ? answers?.continues_work?.noul : undefined, answers?.needs_lookup?.noul)
   const floored = least !== 'low' ? { least } : {}
   const effort = EFFORTS.indexOf(chosen) < EFFORTS.indexOf(least) ? least : chosen
   // A raised level carries no sure: the odds were for Jev's own pick.
@@ -366,7 +382,7 @@ export type Ports = {
 }
 
 /** What Jev said, as numbers only: the record keeps no text. */
-export type JevSeen = { choice: Effort; sure?: number; continues_work?: number; needs_lookup?: number; least?: Effort; p?: Partial<Record<Effort, number>> }
+export type JevSeen = { choice: Effort; sure?: number; continues_work?: number; needs_lookup?: number; starts_plan?: number; least?: Effort; p?: Partial<Record<Effort, number>> }
 
 /** One ask of the judges: the verdict, or why there is none. */
 export type Judged = {
@@ -381,7 +397,7 @@ export type Judged = {
 }
 
 /** Jev on TypeSafe: a verdict, or why not. Never throws: a stalled endpoint is given up after JEV_TIMEOUT_MS. */
-export async function askJevOnce(message: string, current: Pick | null, context: string, withModel: boolean, ports: Ports): Promise<Judged> {
+export async function askJevOnce(message: string, current: Pick | null, context: string, withModel: boolean, ports: Ports, carryOn = true): Promise<Judged> {
   if (!ports.askJev) return { tokens: 0 }
   try {
     const res = await Promise.race([
@@ -392,7 +408,7 @@ export async function askJevOnce(message: string, current: Pick | null, context:
     ])
     const warn = res.ok ? undefined : judgeFailure('Jev', res.status)
     if (warn) ports.warned?.(warn)
-    const verdict = res.ok ? parseJevAnswer(res.text, current) : undefined
+    const verdict = res.ok ? parseJevAnswer(res.text, current, carryOn) : undefined
     if (!verdict) return { tokens: 0, warn, fellBack: true }
     let used = 0
     try {
@@ -421,6 +437,7 @@ function jevSeen(text: string, least: Effort | undefined): JevSeen {
   if (typeof sure === 'number') seen.sure = sure
   if (typeof a?.continues_work?.noul === 'number') seen.continues_work = a.continues_work.noul
   if (typeof a?.needs_lookup?.noul === 'number') seen.needs_lookup = a.needs_lookup.noul
+  if (typeof a?.starts_plan?.noul === 'number') seen.starts_plan = a.starts_plan.noul
   if (least) seen.least = least
   if (p) seen.p = Object.fromEntries(EFFORTS.filter(e => typeof p[e] === 'number').map(e => [e, p[e]]))
   return seen
@@ -437,9 +454,9 @@ export async function askHaikuOnce(message: string, current: Pick | null, contex
  * Jev first, when it can be asked and the setting is not haiku; Haiku makes the call only when Jev is down, slow or
  * unreadable: sending Jev's unsure calls to Haiku scored the same or lower (EFR-5).
  */
-export async function askJudges(message: string, current: Pick | null, context: string, settings: JudgeSettings, ports: Ports): Promise<Judged> {
+export async function askJudges(message: string, current: Pick | null, context: string, settings: JudgeSettings, ports: Ports, carryOn = true): Promise<Judged> {
   const start = ports.now()
-  const jev = settings.judge !== 'haiku' ? await askJevOnce(message, current, context, settings.withModel, ports) : { tokens: 0 }
+  const jev = settings.judge !== 'haiku' ? await askJevOnce(message, current, context, settings.withModel, ports, carryOn) : { tokens: 0 }
   if (jev.verdict) return { ...jev, ms: ports.now() - start }
   const haiku = await askHaikuOnce(message, current, context, ports)
   return { ...haiku, warn: jev.warn, fellBack: jev.fellBack, ms: ports.now() - start }
@@ -489,6 +506,8 @@ export type DecisionInput = {
   harness: Harness
   session: string
   turn?: string
+  /** The phase-table skill whose load mid-turn asked for this decision (no continues-work floor); none for a message. */
+  skill?: string
 }
 
 export type Decision = {
@@ -511,6 +530,8 @@ export type DecisionEvent = {
   harness: Harness
   session: string
   turn?: string
+  /** The phase-table skill whose load mid-turn asked for this decision. */
+  skill?: string
   /** UNIX seconds. */
   at: number
   decided: Effort | null
@@ -561,6 +582,7 @@ export async function decide(input: DecisionInput, ports: Ports): Promise<Decisi
       harness: input.harness,
       session: input.session,
       ...(input.turn !== undefined ? { turn: input.turn } : {}),
+      ...(input.skill !== undefined ? { skill: input.skill } : {}),
       at: Math.floor(ports.now() / 1000),
       decided: effort ?? null,
       by,
@@ -578,7 +600,7 @@ export async function decide(input: DecisionInput, ports: Ports): Promise<Decisi
 
   await ports.judging?.()
   const current: Pick | null = input.current && { ...input.current, why: '', by: 'manual' }
-  const j = await askJudges(input.message, current, input.context, s, ports)
+  const j = await askJudges(input.message, current, input.context, s, ports, input.skill === undefined)
   const fallback = j.warn ?? (j.fellBack ? 'Jev gave no usable answer' : undefined)
   const record = { ms: j.ms ?? 0, tokens: j.tokens, ...(j.jev ? { jev: j.jev } : {}), ...(fallback ? { fallback } : {}) }
   const rest = { ...(j.warn ? { warn: j.warn } : {}) }
@@ -643,4 +665,17 @@ export function scorecard(events: readonly (DecisionEvent | AppliedEvent)[]): Sc
     reverted: events.filter(e => 'applied' in e && e.reverted).length,
     jev,
   }
+}
+
+/**
+ * What the judge reads when a phase-table skill loads mid-turn: no new message was typed, so it is told the skill, the
+ * assistant's steps (the new information, first: Haiku's question is cut at 2000 characters) and the request that
+ * started the task, cut at 1000.
+ */
+export function skillJudgeMessage(skill: string, description: string, started: string, steps: readonly { label: string; status: string }[]): string {
+  const head = `[Mid-task: the assistant just loaded the skill "${skill}"${description ? ` (${description})` : ''} and goes on with the work it starts. Judge the effort for the work from here on.]`
+  const mark = (s: string) => (s === 'completed' ? 'done' : s === 'in_progress' ? 'doing' : 'todo')
+  const list = steps.length ? `\n\nThe assistant's steps:\n${steps.map(s => `- [${mark(s.status)}] ${s.label}`).join('\n')}` : ''
+  const request = started.trim() ? started.slice(0, 1000) : '(none: no message started this task)'
+  return `${head}${list}\n\nThe request that started this task:\n${request}`
 }

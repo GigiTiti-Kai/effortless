@@ -1,15 +1,16 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { type AppliedEvent, type DecisionEvent, type DecisionInput, decide, type Ports, parseVerdict, scorecard, sentOn } from '../hooks/judge-core'
+import { type AppliedEvent, type DecisionEvent, type DecisionInput, decide, JUDGE_SYSTEM, jevRequest, PLAN_RULE, type Ports, parseVerdict, scorecard, sentOn, skillJudgeMessage } from '../hooks/judge-core'
 
 // The judge core on its own: no engine, only fake ports. Jev's replies have the shape TypeSafe sends.
-const jevReply = (choice: string, confidence: number, nouls: { cont?: number; look?: number } = {}) =>
+const jevReply = (choice: string, confidence: number, nouls: { cont?: number; look?: number; start?: number } = {}) =>
   JSON.stringify({
     model: 'jev-1.14.0',
     answers: {
       effort: { type: 'choice', choice, confidence, probabilities: { low: 0.1, medium: 0.2, high: 0.3, xhigh: 0.05, max: 0.0 } },
       continues_work: { type: 'noul', noul: nouls.cont ?? 0.1 },
       needs_lookup: { type: 'noul', noul: nouls.look ?? 0.1 },
+      starts_plan: { type: 'noul', noul: nouls.start ?? 0.1 },
     },
     usage: { input_tokens: 1400, output_tokens: 90 },
   })
@@ -111,7 +112,7 @@ describe('judge core: Jev, then Haiku', () => {
     const body = asked.bodies[0] as { state: { current_effort: string; next_message: string }; questions: Record<string, unknown> }
     expect(body.state.current_effort).toBe('medium')
     expect(body.state.next_message).toBe('refactor the sync engine')
-    expect(Object.keys(body.questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup'])
+    expect(Object.keys(body.questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup', 'starts_plan'])
   })
 })
 
@@ -265,4 +266,49 @@ test('parseVerdict reads a model by its key inside any id, as it did when it mat
   const said = (model: string) => parseVerdict(`{"model":"${model}","effort":"low","why":"x"}`)?.model
   expect(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'Opus', 'sonnet'].map(said)).toEqual(['haiku', 'sonnet', 'opus', 'fable', 'opus', 'sonnet'])
   expect(said('gpt')).toBeUndefined()
+})
+
+describe('judge core: a settled plan and a skill load mid-turn', () => {
+  test('both judges are told to judge a settled plan by its steps', () => {
+    expect(JUDGE_SYSTEM).toContain(PLAN_RULE)
+    expect(jevRequest('go', null, '', false).state.task).toContain(PLAN_RULE)
+  })
+
+  test('skillJudgeMessage names the skill, the steps and the request that started the task', () => {
+    const m = skillJudgeMessage('executing-plans', 'Execute a written plan', 'implement docs/plan.md', [
+      { label: 'Read the plan', status: 'completed' },
+      { label: 'Write the parser', status: 'in_progress' },
+      { label: 'Update the docs', status: 'pending' },
+    ])
+    expect(m).toContain('"executing-plans" (Execute a written plan)')
+    expect(m).toContain('Judge the effort for the work from here on.')
+    expect(m).toContain('implement docs/plan.md')
+    expect(m).toContain('- [done] Read the plan\n- [doing] Write the parser\n- [todo] Update the docs')
+    expect(m.indexOf('[todo] Update the docs')).toBeLessThan(m.indexOf('implement docs/plan.md'))
+    expect(skillJudgeMessage('x', '', 'y'.repeat(3000), []).length).toBeLessThan(1400)
+    const bare = skillJudgeMessage('brainstorming', '', '', [])
+    expect(bare).toContain('(none: no message started this task)')
+    expect(bare).not.toContain("The assistant's steps:")
+  })
+
+  test('an ordinary continuation keeps the current effort; a message that starts a settled plan does not', async () => {
+    const kept = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, start: 0.1 }))).p)
+    expect(kept.effort).toBe('xhigh')
+    const plan = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, start: 0.9 }))).p)
+    expect(plan.effort).toBe('medium')
+    expect(plan.event.judge?.jev?.starts_plan).toBe(0.9)
+  })
+
+  test('a judgment at a skill load is not held by the continues-work floor; the lookup floor stays', async () => {
+    const atSkill = (choice: string) => decide(input({ rules: false, bare: false, typed: '', skill: 'executing-plans', current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply(choice, 0.8, { cont: 0.9, look: 0.9 }))).p)
+    expect((await atSkill('medium')).effort).toBe('medium')
+    expect((await atSkill('low')).effort).toBe('medium')
+  })
+
+  test('a decision made at a skill load carries the skill in its record; a message decision does not', async () => {
+    const atSkill = await decide(input({ rules: false, bare: false, typed: '', skill: 'executing-plans' }), ports(ok(jevReply('medium', 0.8))).p)
+    expect(atSkill.event.skill).toBe('executing-plans')
+    const message = await decide(input(), ports(ok(jevReply('medium', 0.8))).p)
+    expect('skill' in message.event).toBe(false)
+  })
 })
