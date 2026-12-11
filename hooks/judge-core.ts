@@ -114,7 +114,8 @@ export const JEV_EFFORTS: Record<Effort, { what: string; not_for: string; exampl
   },
 }
 export const JEV_EFFORT_FOCUS = 'Judge how much looking things up, tool use and planning the request needs, not how long or casual the message is.'
-// Two judgments code turns into floors (jevFloor): Jev keeps rules that read the state ("keep the current effort") badly.
+// Two judgments code turns into floors (jevFloor: continues_work, needs_lookup), and two that switch the continues-work
+// floor off (starts_plan, light_reply): Jev keeps rules that read the state ("keep the current effort") badly.
 export const JEV_NOULS = {
   continues_work: {
     type: 'noul',
@@ -129,6 +130,12 @@ export const JEV_NOULS = {
     type: 'noul',
     instructions:
       'Does next_message ask the assistant to start carrying out a plan, spec or list of steps that already exists (written earlier in the conversation or in a file), rather than to discuss, design or correct it?',
+  },
+  // A light reply in a back-and-forth (brainstorming, picking an option) wants a quick answer: no continues-work floor.
+  light_reply: {
+    type: 'noul',
+    instructions:
+      'Does next_message only pick among ideas or names the assistant offered, or ask for a few more of them, with nothing to build, change, design further or work out on its own?',
   },
 }
 export const JEV_MODELS: Record<ModelKey, string> = {
@@ -238,7 +245,7 @@ export function carriesWork(texts: readonly string[]): string[] {
 }
 
 /**
- * The floors the two Nouls set (at 0.5 or more): carrying on with work under way keeps at least the current
+ * The floors continues_work and needs_lookup set (at 0.5 or more; starts_plan or light_reply at 0.5 switches the first off): carrying on with work under way keeps at least the current
  * effort, up to xhigh, and a message that needs looking things up gets at least medium. Max is never carried on: it
  * runs only when the judge picks it for the message itself (EFR-13 案C).
  */
@@ -284,8 +291,10 @@ export function parseJevAnswer(text: string, current: Pick | null, carryOn = tru
   const model = MODEL_KEYS.find(k => k === answers?.model?.choice) ?? current?.model ?? 'sonnet'
   const sure = answers?.effort?.confidence ?? answers?.effort?.probabilities?.[chosen]
   // The continues-work floor holds a level only for work that goes on as it was: not at a skill load (carryOn false) nor
-  // for a message that starts carrying out a settled plan.
-  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5)
+  // for a message that starts carrying out a settled plan, nor for a light reply in a back-and-forth that Jev itself
+  // rates low (a pick that starts work, rated higher, keeps the floor).
+  const light = (answers?.light_reply?.noul ?? 0) >= 0.5 && chosen === 'low'
+  const holds = carryOn && !((answers?.starts_plan?.noul ?? 0) >= 0.5) && !light
   const least = jevFloor('low', current?.effort, holds ? answers?.continues_work?.noul : undefined, answers?.needs_lookup?.noul)
   const floored = least !== 'low' ? { least } : {}
   const effort = EFFORTS.indexOf(chosen) < EFFORTS.indexOf(least) ? least : chosen
@@ -382,7 +391,7 @@ export type Ports = {
 }
 
 /** What Jev said, as numbers only: the record keeps no text. */
-export type JevSeen = { choice: Effort; sure?: number; continues_work?: number; needs_lookup?: number; starts_plan?: number; least?: Effort; p?: Partial<Record<Effort, number>> }
+export type JevSeen = { choice: Effort; sure?: number; continues_work?: number; needs_lookup?: number; starts_plan?: number; light_reply?: number; least?: Effort; p?: Partial<Record<Effort, number>> }
 
 /** One ask of the judges: the verdict, or why there is none. */
 export type Judged = {
@@ -438,6 +447,7 @@ function jevSeen(text: string, least: Effort | undefined): JevSeen {
   if (typeof a?.continues_work?.noul === 'number') seen.continues_work = a.continues_work.noul
   if (typeof a?.needs_lookup?.noul === 'number') seen.needs_lookup = a.needs_lookup.noul
   if (typeof a?.starts_plan?.noul === 'number') seen.starts_plan = a.starts_plan.noul
+  if (typeof a?.light_reply?.noul === 'number') seen.light_reply = a.light_reply.noul
   if (least) seen.least = least
   if (p) seen.p = Object.fromEntries(EFFORTS.filter(e => typeof p[e] === 'number').map(e => [e, p[e]]))
   return seen

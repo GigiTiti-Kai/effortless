@@ -1111,16 +1111,16 @@ describe('helpers', () => {
     expect(jevFloor('low', 'medium', undefined, undefined)).toBe('low')
   })
 
-  test('jevRequest: no current_model, criteria with examples, three Nouls; the model question only when asked for', () => {
+  test('jevRequest: no current_model, criteria with examples, four Nouls; the model question only when asked for', () => {
     const current = { model: 'opus' as const, effort: 'medium' as const, why: '', by: 'manual' as const }
     const body = jevRequest('次のやつも頼む', current, 'user: x', false)
     expect(Object.keys(body.state)).toEqual(['task', 'current_effort', 'recent_conversation', 'next_message'])
     expect(body.state.task).not.toContain('one step lower on Opus')
     expect(body.state.task).not.toContain('needs no tools is low')
-    expect(Object.keys(body.questions)).toEqual(['effort', 'continues_work', 'needs_lookup', 'starts_plan'])
+    expect(Object.keys(body.questions)).toEqual(['effort', 'continues_work', 'needs_lookup', 'starts_plan', 'light_reply'])
     expect(body.questions.effort.criteria.medium.examples).toContain('Is the staging DB still on the old schema?')
     expect(body.questions.continues_work.type).toBe('noul')
-    expect(Object.keys(jevRequest('x', current, '', true).questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup', 'starts_plan'])
+    expect(Object.keys(jevRequest('x', current, '', true).questions)).toEqual(['effort', 'model', 'continues_work', 'needs_lookup', 'starts_plan', 'light_reply'])
   })
 })
 
