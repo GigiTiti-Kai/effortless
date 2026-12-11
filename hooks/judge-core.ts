@@ -157,7 +157,8 @@ export const JEV_TASK =
   PLAN_RULE
 
 const LEVEL_WORD = '(low|medium|high|xhigh|x-high|extra[- ]high|max|maximum)'
-const NAMED_LEVEL = new RegExp(`\\b${LEVEL_WORD}\\s+effort\\b|\\beffort(?:\\s+level)?\\s*(?:[:=]|to|at|of|on)?\\s*${LEVEL_WORD}\\b|\\bxhigh\\b`, 'gi')
+// A space, ':' or '=' must part the word from the level: glued ("EffortMax") it is a label describing a state, not a request.
+const NAMED_LEVEL = new RegExp(`\\b${LEVEL_WORD}\\s+effort\\b|\\beffort(?:\\s+level)?(?:\\s*[:=]\\s*|\\s+(?:(?:to|at|of|on)\\s+)?)${LEVEL_WORD}\\b|\\bxhigh\\b`, 'gi')
 const LEVEL_OF: Record<string, Effort> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', 'x-high': 'xhigh', 'extra high': 'xhigh', 'extra-high': 'xhigh', max: 'max', maximum: 'max' }
 
 /**
