@@ -8,7 +8,7 @@ import { MARK_SVG } from './brand-mark'
 import { accent, setLight, setTheme, themedEls, type ThemeName, THEMES, tintHex } from './theme'
 import { PILL_H, stepsFromTodos, thinkingSvg, THINK_W, withTaskCreated, withTaskUpdated } from './progress'
 import {
-  askHaikuOnce, askJevOnce, askJudges, bounded, capped, carriesWork, contextFrom, decide, type DecisionEvent, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
+  askHaikuOnce, askJevOnce, askJudges, skillJudgeMessage, bounded, capped, carriesWork, contextFrom, decide, type DecisionEvent, EFFORTS, endsOnQuestion, helperFloor, isFollowUp, isThanks,
   jevFloor, jevRequest, judgeFailure, type Judged, type JudgeSettings, keepsEffort, lastAssistantText, lastNamed, leanedVerdict, namedEffort,
   parseJevAnswer, parseVerdict, type Ports, ruleEffort, sentOn, tipped, withAttachments, withCarried,
 } from './judge-core'
@@ -382,6 +382,8 @@ let carried: string[] = []
 let freshTurn = false
 // A judge chose the pick for the coming turn's own message (prompt.submit, or decideCarried at its start).
 let judgedThisTurn = false
+// The message that started the running turn, for a judge asked mid-turn (rejudgeAtSkill); none for a turn nobody typed.
+let turnStarted = ''
 
 /** Thanks: low within Min and Max. A go-ahead: the session's own effort within them too (EFR-15). No judge either way. */
 async function pickByRule($: EngineInterface, thanks: boolean, said: string, effort?: Effort): Promise<Effort | undefined> {
@@ -469,8 +471,56 @@ async function skillJoined($: EngineInterface, skill: string, effort: Effort | n
     void proof($, `skill ${skill}: the ${next.name} phase from the next message; this turn keeps the level you named`)
     return
   }
+  // A judge row: no level of its own. Before the turn's first request (a typed /skill) the message's judgment stands;
+  // mid-turn the judge is asked about the work from here on, and the request after this break takes its answer.
+  if (next.effort === 'judge') {
+    if (sentNow === undefined) void proof($, `skill ${skill}: the ${next.name} phase, judged with the message`)
+    else await rejudgeAtSkill($, skill)
+    return
+  }
   const at = await pickPhase($, `${next.name} phase (${bareSkill(skill)})`)
   void proof($, `skill ${skill}: the ${next.name} phase, ${at ?? 'not applied (Auto off or a model Auto leaves alone)'}`)
+}
+
+/**
+ * A judge-row skill loaded mid-turn: the judge rates the work from here on (its steps and the request that started the
+ * turn), with no continues-work floor, and the pick moves to its answer within Min, Max and save mode. No answer: the
+ * level stays. Nothing where Auto changes no effort (Auto off, Haiku, a cache-unsafe model), as for a fixed phase.
+ */
+async function rejudgeAtSkill($: EngineInterface, skill: string): Promise<Effort | undefined> {
+  if (!(await read($, isAuto))) return undefined
+  const modelId = await $.session.model().catch(() => '')
+  if (keyOf(modelId) === 'haiku' || !cacheSafe(modelId)) return undefined
+  const name = bareSkill(skill)
+  const inUse = await sessionModel($)
+  const description = (await $.command.list().catch(() => [])).find(c => c.name === name)?.description ?? ''
+  const steps = ((await read($, agentSteps)) ?? []).map(s => ({ label: s.label, status: s.status }))
+  const before = (await read($, pick))?.effort ?? 'medium'
+  const d = await decide(
+    {
+      message: skillJudgeMessage(name, description, turnStarted, steps),
+      typed: '',
+      context: await recentContext($).catch(() => ''),
+      current: { model: inUse, effort: before },
+      settings: await judgeSettings($),
+      rules: false,
+      bare: false,
+      harness: 'claude-code',
+      session: await chatId($),
+      skill: name,
+    },
+    judgePorts($, await judgeKey($)),
+  )
+  void recordDecision($, d.event)
+  await afterJev($, d.by === 'jev')
+  const phase = phaseNow?.name ?? 'table'
+  if (!d.verdict || !d.effort) {
+    void proof($, `skill ${skill}: the ${phase} phase, no verdict, ${before} stays`)
+    return undefined
+  }
+  await choose($, { ...d.verdict, model: inUse, effort: d.effort, why: d.why, said: d.verdict.effort })
+  void proof($, `skill ${skill}: the ${phase} phase, judged by ${d.by}: ${d.effort}`)
+  return d.effort
 }
 
 /** A turn no message started (a message typed mid-turn that runs as its own turn): what was typed decides it now. */
@@ -4218,6 +4268,7 @@ Saved to ${out}.md and .json` }
       sentNow = undefined
       freshTurn = true
       judgedThisTurn = false
+      turnStarted = e.text
     } else breakSince = 'typed'
     turnCost = 0
     // A landed handoff's card goes once the next message is sent.
@@ -4466,6 +4517,7 @@ Saved to ${out}.md and .json` }
           void proof($, `reopened chat, first turn nobody typed: ${last.effort} again (by ${last.by}), not the app's ${e.effort ?? 'none'}`)
         }
       }
+      if (!freshTurn) turnStarted = ''
       if (carried.length && !freshTurn) {
         if ((await read($, isAuto)) && cacheSafe(e.model)) await decideCarried($)
         else carried = []
