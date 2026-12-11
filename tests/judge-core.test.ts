@@ -291,6 +291,19 @@ describe('judge core: a settled plan and a skill load mid-turn', () => {
     expect(bare).not.toContain("The assistant's steps:")
   })
 
+  test('skillJudgeMessage keeps the steps short: every open step, the last three done, ten lines of 120 characters at most', () => {
+    const done = Array.from({ length: 30 }, (_, i) => ({ label: `old step ${i}`, status: 'completed' }))
+    const open = [{ label: 'x'.repeat(300), status: 'in_progress' }, { label: 'next', status: 'pending' }]
+    const m = skillJudgeMessage('executing-plans', '', 'the request', [...done, ...open])
+    const lines = m.split('\n').filter(l => l.startsWith('- ['))
+    expect(lines.length).toBeLessThanOrEqual(10)
+    expect(lines.every(l => l.length <= 130)).toBe(true)
+    expect(m).toContain('old step 29')
+    expect(m).not.toContain('old step 26')
+    expect(m).toContain('- [todo] next')
+    expect(m).toContain('the request')
+  })
+
   test('an ordinary continuation keeps the current effort; a message that starts a settled plan does not', async () => {
     const kept = await decide(input({ current: { model: 'opus', effort: 'xhigh' } }), ports(ok(jevReply('medium', 0.8, { cont: 0.9, start: 0.1 }))).p)
     expect(kept.effort).toBe('xhigh')

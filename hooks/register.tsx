@@ -4009,8 +4009,9 @@ export const register: Register = (on, options) => {
   })
   on('session.start', async ($, e, next) => {
     sessionStarted = Date.now()
-    // A phase is this chat's: a new one (or /clear) starts with none.
+    // A phase is this chat's: a new one (or /clear) starts with none. So are the steps a judge reads at a skill load.
     phaseNow = null
+    void update($, agentSteps, () => null).catch(() => undefined)
     skillHold = null
     heldThisTurn = false
     namedThisTurn = false
@@ -4292,9 +4293,10 @@ Saved to ${out}.md and .json` }
     const modelId = await $.session.model()
     await modelIs($, modelId)
     if (!cacheSafe(modelId) && keyOf(modelId) !== 'haiku') return next(e)
-    // A typed skill the phase table has: its phase decides when its text loads (skill.prompt), so no judge is asked. A
-    // level named in the same message wins for this turn.
-    if (skill && e.turnId === undefined && wantsEffort && fixedPhase(phaseOf(config.phases, skill.name))) {
+    // A typed skill of a fixed row: its phase decides when its text loads (skill.prompt), so no judge is asked. A level
+    // named in the same message wins for this turn, in a judge row too.
+    const typedRow = skill && e.turnId === undefined && wantsEffort ? phaseOf(config.phases, skill.name) : null
+    if (typedRow && (fixedPhase(typedRow) || namedEffort(e.text))) {
       const named = namedEffort(e.text)
       if (named) await choose($, { model: await sessionModel($), effort: named, why: 'you asked for it', by: 'named' })
       // Logged here only when named: else the phase is logged when the skill's text loads (pickPhase).

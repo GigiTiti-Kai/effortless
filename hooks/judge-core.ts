@@ -14,7 +14,7 @@ export const JEV_TIMEOUT_MS = 3000
 
 /** How a judge rates carrying out a plan that already exists (official guidance: medium for well-specified agentic work, high where verification or edge cases matter). */
 export const PLAN_RULE =
-  'When a plan or spec already exists and the message asks to carry it out, judge how hard its steps are to carry out and what a mistake in them would cost, not how hard the plan was to design. A detailed plan narrows the work: routine, well-specified steps are usually medium and one small change is low; steps where verification matters or edge cases are likely (fixing a bug in existing code, a migration, anything that deletes data, sends messages or moves money) are high or more.'
+  'When a plan or spec already exists and the message asks to carry it out, judge how hard its steps are to carry out and what a mistake in them would cost, not how hard the plan was to design. For such a plan only: routine, well-specified steps are usually medium and one small change is low; steps where verification matters or edge cases are likely (fixing a bug in existing code, a migration, a step that deletes data, sends messages or moves money) are high. A request with no plan behind it is judged as before.'
 
 export const JUDGE_SYSTEM = `You choose which Claude model and reasoning effort an agentic assistant (it reads files, runs tools and edits things, not only code) should use for the user's next message. Pick the cheapest pair that will still do the job well.
 
@@ -675,7 +675,10 @@ export function scorecard(events: readonly (DecisionEvent | AppliedEvent)[]): Sc
 export function skillJudgeMessage(skill: string, description: string, started: string, steps: readonly { label: string; status: string }[]): string {
   const head = `[Mid-task: the assistant just loaded the skill "${skill}"${description ? ` (${description})` : ''} and goes on with the work it starts. Judge the effort for the work from here on.]`
   const mark = (s: string) => (s === 'completed' ? 'done' : s === 'in_progress' ? 'doing' : 'todo')
-  const list = steps.length ? `\n\nThe assistant's steps:\n${steps.map(s => `- [${mark(s.status)}] ${s.label}`).join('\n')}` : ''
+  // Every open step and the last three done, ten lines of 120 characters at most: an old list must not push the request out.
+  const done = steps.filter(s => s.status === 'completed').slice(-3)
+  const kept = steps.filter(s => s.status !== 'completed' || done.includes(s)).slice(0, 10)
+  const list = kept.length ? `\n\nThe assistant's steps:\n${kept.map(s => `- [${mark(s.status)}] ${s.label.slice(0, 120)}`).join('\n')}` : ''
   const request = started.trim() ? started.slice(0, 1000) : '(none: no message started this task)'
   return `${head}${list}\n\nThe request that started this task:\n${request}`
 }

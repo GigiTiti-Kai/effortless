@@ -2065,6 +2065,30 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(r.written['/x/proof.log'] ?? '').toContain('skill superpowers:executing-plans: the build phase, judged by haiku: medium')
   })
 
+  test('with the default table a level named alongside a typed table skill wins, and the judge is not asked', async ($, on) => {
+    const r = rig($, on)
+    await r.typed('/brainstorming max effort, the whole settings model')
+    await $.skill.prompt({ skill: 'superpowers:brainstorming', text: 'the skill', frontmatter: {}, source: 'plugin' } as never)
+    await r.at('t1', 0)
+    await r.skill('superpowers:writing-plans')
+    await r.at('t1', 1)
+    expect(r.sent).toEqual(['max', 'max'])
+    expect(r.asked.length).toBe(0)
+  })
+
+  test('steps from before /clear never reach the judge at a skill load in the new chat', async ($, on) => {
+    on('session.start', (_$, e) => ({ cwd: e.cwd }) as never)
+    const r = rig($, on, undefined, undefined, ['high', 'medium'])
+    await $.tool.call({ tool: 'TodoWrite', todos: [{ content: 'secret old chat step', status: 'pending', activeForm: 'x' }] } as never)
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true } as never)
+    await r.typed('implement the plan in docs/plan.md')
+    await r.at('t1', 0)
+    await r.skill('superpowers:executing-plans')
+    await r.at('t1', 1)
+    expect(r.asked.length).toBe(2)
+    expect(r.asked[1]).not.toContain('secret old chat step')
+  })
+
   test('the judge may keep max at a skill load; a turn nobody typed after it drops the max to xhigh', async ($, on) => {
     const r = rig($, on, undefined, undefined, ['max', 'max'])
     await r.typed('implement the plan in docs/plan.md')
