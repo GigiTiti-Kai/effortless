@@ -1400,6 +1400,34 @@
     "high",
     "xhigh"
    ]
+  },
+  {
+   "id": "ds03",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: Let's brainstorm names for the new CLI flag.\nassistant: A few options: --dry, --preview, --plan. Which direction do you like?",
+   "message": "preview sounds good. any shorter ones like that?",
+   "ok": [
+    "low",
+    "medium"
+   ]
+  },
+  {
+   "id": "ds04",
+   "kind": "design",
+   "current": {
+    "model": "opus",
+    "effort": "xhigh"
+   },
+   "context": "user: 設定画面の並べ方を一緒に考えたい\nassistant: 案は A: タブで分ける、B: 1ページに縦に並べる、の2つ。どっちが近い？",
+   "message": "Bかな。見出しの名前の案をいくつか出して",
+   "ok": [
+    "low",
+    "medium"
+   ]
   }
  ]
 }
