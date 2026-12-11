@@ -1637,9 +1637,9 @@ describe('judge choice (plugin settings)', () => {
       theme: 'violet',
       appearance: 'auto',
       phases: [
-        { name: 'design', effort: 'xhigh', skills: ['brainstorming', 'grill-with-docs', 'grilling', 'writing-plans', 'plan-review-loop'] },
-        { name: 'build', effort: 'medium', skills: ['executing-plans', 'subagent-driven-development', 'test-driven-development', 'split-exec'] },
-        { name: 'check', effort: 'high', skills: ['requesting-code-review', 'code-review', 'verification-before-completion'] },
+        { name: 'design', effort: 'judge', skills: ['brainstorming', 'grill-with-docs', 'grilling', 'writing-plans', 'plan-review-loop'] },
+        { name: 'build', effort: 'judge', skills: ['executing-plans', 'subagent-driven-development', 'test-driven-development', 'split-exec'] },
+        { name: 'check', effort: 'judge', skills: ['requesting-code-review', 'code-review', 'verification-before-completion'] },
       ],
     })
     expect(readConfig({ swampAt: '20' })).toMatchObject({ swampAt: 20 })

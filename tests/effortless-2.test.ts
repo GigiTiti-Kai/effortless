@@ -1966,6 +1966,12 @@ describe('a message typed while a turn runs', () => {
   })
 })
 
+// The phase table before EFR (build-rejudge): every row at a fixed level. Tests of fixed rows pass it as the setting.
+const FIXED_PHASES =
+  'design=xhigh: brainstorming, grill-with-docs, grilling, writing-plans, plan-review-loop; ' +
+  'build=medium: executing-plans, subagent-driven-development, test-driven-development, split-exec; ' +
+  'check=high: requesting-code-review, code-review, verification-before-completion'
+
 describe('phases: a loaded skill sets the level, again after every break', () => {
   test('parsePhases reads name=level: skills rows; a bad row or "off" is none; names match without their plugin', () => {
     const rows = parsePhases('design=max: brainstorming, superpowers:writing-plans; bogus=huge: x; check=high:  ; build = low : tdd')
@@ -1979,7 +1985,11 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(phaseOf(rows, '/writing-plans')?.name).toBe('design')
     expect(phaseOf(rows, 'commit')).toBeUndefined()
     expect(bareSkill('/superpowers:brainstorming')).toBe('brainstorming')
-    expect(parsePhases(DEFAULT_PHASES).map(p => `${p.name}=${p.effort}`)).toEqual(['design=xhigh', 'build=medium', 'check=high'])
+    expect(parsePhases('design=judge: brainstorming; build=medium: tdd')).toEqual([
+      { name: 'design', effort: 'judge', skills: ['brainstorming'] },
+      { name: 'build', effort: 'medium', skills: ['tdd'] },
+    ])
+    expect(parsePhases(DEFAULT_PHASES).map(p => `${p.name}=${p.effort}`)).toEqual(['design=judge', 'build=judge', 'check=judge'])
   })
 
   /** The engine beneath: judge low, every request recorded with the effort it carried, a Skill call that expands the skill. */
@@ -2022,7 +2032,20 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     return { asked, written, sent, files, at, typed, done, skill, debug }
   }
 
-  test('a table skill mid-turn switches at once; the phase holds the next turns with no judge until another table skill', async ($, on) => {
+  test('with the default table a table skill starts its phase, and the judge still decides every message', async ($, on) => {
+    const r = rig($, on)
+    await r.typed('/brainstorming the settings page')
+    await $.skill.prompt({ skill: 'superpowers:brainstorming', text: 'the skill', frontmatter: {}, source: 'plugin' } as never)
+    await r.at('t1', 0)
+    await r.done('t1')
+    await r.typed('what about the error types?')
+    await r.at('t2', 0)
+    expect(r.asked.length).toBe(2)
+    expect(r.sent).toEqual(['low', 'low'])
+    expect(await r.debug()).toContain('phase: design (judge)')
+  })
+
+  test('a table skill mid-turn switches at once; the phase holds the next turns with no judge until another table skill', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = rig($, on)
     await r.typed('refactor the whole auth module')
     await r.at('t1', 0)
@@ -2062,7 +2085,7 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(await r.debug()).toContain('phase: build (medium)')
   })
 
-  test('a level named for the turn wins over a table skill loaded in it; the phase takes the next message', async ($, on) => {
+  test('a level named for the turn wins over a table skill loaded in it; the phase takes the next message', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = rig($, on)
     await r.typed('Use low effort. Brainstorm names for the flag.')
     await r.at('t1', 0)
@@ -2080,7 +2103,7 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(r.asked.length).toBe(0)
   })
 
-  test('the skill loaded last decides: one without its own effort after one with lets the pick go out again', async ($, on) => {
+  test('the skill loaded last decides: one without its own effort after one with lets the pick go out again', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = rig($, on)
     r.files['probe-high'] = { name: 'probe-high', effort: 'high' }
     await r.typed('Use low effort. Load probe-high, then brainstorming.')
@@ -2094,7 +2117,7 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(await r.debug()).toContain('phase: design (xhigh)')
   })
 
-  test('on Fable a ToolSearch right after a skill leaves the skill as the break: its phase goes out', async ($, on) => {
+  test('on Fable a ToolSearch right after a skill leaves the skill as the break: its phase goes out', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = rig($, on, 'claude-fable-5-2')
     await r.typed('refactor the whole auth module')
     await r.at('t1', 0)
@@ -2152,7 +2175,7 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(r.written['/x/proof.log'] ?? '').toContain('request 1: ToolSearch ran mid-turn, low goes out (re-sent by effortless)')
   })
 
-  test('a turn nobody typed (a subagent\'s notice) runs at the phase, not at a level named the turn before', async ($, on) => {
+  test('a turn nobody typed (a subagent\'s notice) runs at the phase, not at a level named the turn before', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = rig($, on)
     await r.typed('refactor the whole auth module')
     await r.at('t1', 0)
@@ -2179,7 +2202,7 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     expect(r.written['/x/proof.log'] ?? '').toContain('request 1: ToolSearch ran mid-turn, low goes out (no break on this model)')
   })
 
-  test('a typed table skill starts its phase with no judge; a skill a subagent loads changes nothing', async ($, on) => {
+  test('a typed table skill starts its phase with no judge; a skill a subagent loads changes nothing', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = rig($, on)
     await r.typed('/brainstorming the settings page')
     await $.skill.prompt({ skill: 'superpowers:brainstorming', text: 'the skill', frontmatter: {}, source: 'plugin' } as never)
@@ -2216,7 +2239,7 @@ describe('phases: a loaded skill sets the level, again after every break', () =>
     return r
   }
 
-  test('the phase a typed table skill starts is logged as Auto\'s decision, and so is the phase of the next message', async ($, on) => {
+  test('the phase a typed table skill starts is logged as Auto\'s decision, and so is the phase of the next message', { options: { phases: FIXED_PHASES } } as never, async ($, on) => {
     const r = logRig($, on)
     await r.typed('/brainstorming the settings page')
     await $.skill.prompt({ skill: 'superpowers:brainstorming', text: 'the skill', frontmatter: {}, source: 'plugin' } as never)

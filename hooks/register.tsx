@@ -399,12 +399,13 @@ const sessionEffort = () => (EFFORTS.includes(engineEffort as Effort) ? (engineE
 
 /** The phase's level as Auto's pick, within Min, Max and save mode, as a judge's verdict is. Nothing with Auto off. */
 async function pickPhase($: EngineInterface, why: string, decided?: Effort): Promise<Effort | undefined> {
-  if (!phaseNow || !(await read($, isAuto))) return undefined
+  const fixed = fixedPhase(phaseNow)
+  if (!fixed || !(await read($, isAuto))) return undefined
   // Where Auto changes no effort (Haiku, a model whose cache an effort change rewrites), nor does a phase.
   const modelId = await $.session.model().catch(() => '')
   if (keyOf(modelId) === 'haiku' || !cacheSafe(modelId)) return undefined
   const inUse = await sessionModel($)
-  const effort = decided ?? capped(bounded(phaseNow.effort, config.floor, config.ceiling), (await read($, saveUntil)) !== null)
+  const effort = decided ?? capped(bounded(fixed.effort, config.floor, config.ceiling), (await read($, saveUntil)) !== null)
   await choose($, { model: inUse, effort, why, by: 'phase' })
   if (routed) routed = null
   // decide() logged the phase it decided; one a skill or a turn nobody typed starts is logged here.
@@ -606,19 +607,24 @@ export type JudgeConfig = {
 }
 
 /** One row of the phase table: its name, its level and the skills that start it. */
-export type Phase = { name: string; effort: Effort; skills: string[] }
+export type Phase = { name: string; effort: Effort | 'judge'; skills: string[] }
+/** A row with a level of its own: every message in its phase runs at it. A judge row has none. */
+type FixedPhase = Phase & { effort: Effort }
+function fixedPhase(p: Phase | null | undefined): FixedPhase | null {
+  return p && p.effort !== 'judge' ? (p as FixedPhase) : null
+}
 export const DEFAULT_PHASES =
-  'design=xhigh: brainstorming, grill-with-docs, grilling, writing-plans, plan-review-loop; ' +
-  'build=medium: executing-plans, subagent-driven-development, test-driven-development, split-exec; ' +
-  'check=high: requesting-code-review, code-review, verification-before-completion'
+  'design=judge: brainstorming, grill-with-docs, grilling, writing-plans, plan-review-loop; ' +
+  'build=judge: executing-plans, subagent-driven-development, test-driven-development, split-exec; ' +
+  'check=judge: requesting-code-review, code-review, verification-before-completion'
 
 /** "design=xhigh: brainstorming, writing-plans; build=medium: …" as rows. A row without a known level is left out; "off" or "" is none. */
 export function parsePhases(text: string): Phase[] {
   return text.split(';').flatMap(row => {
     const m = row.match(/^\s*([\w-]+)\s*=\s*(\w+)\s*:(.*)$/)
-    if (!m || !EFFORTS.includes(m[2] as Effort)) return []
+    if (!m || !(EFFORTS.includes(m[2] as Effort) || m[2] === 'judge')) return []
     const skills = m[3].split(',').map(s => bareSkill(s.trim())).filter(Boolean)
-    return skills.length ? [{ name: m[1], effort: m[2] as Effort, skills }] : []
+    return skills.length ? [{ name: m[1], effort: m[2] as Effort | 'judge', skills }] : []
   })
 }
 
@@ -4236,7 +4242,7 @@ Saved to ${out}.md and .json` }
     if (!cacheSafe(modelId) && keyOf(modelId) !== 'haiku') return next(e)
     // A typed skill the phase table has: its phase decides when its text loads (skill.prompt), so no judge is asked. A
     // level named in the same message wins for this turn.
-    if (skill && e.turnId === undefined && wantsEffort && phaseOf(config.phases, skill.name)) {
+    if (skill && e.turnId === undefined && wantsEffort && fixedPhase(phaseOf(config.phases, skill.name))) {
       const named = namedEffort(e.text)
       if (named) await choose($, { model: await sessionModel($), effort: named, why: 'you asked for it', by: 'named' })
       // Logged here only when named: else the phase is logged when the skill's text loads (pickPhase).
@@ -4287,7 +4293,7 @@ Saved to ${out}.md and .json` }
           context: await recentContext($).catch(() => ''),
           current: { model: inUse, effort: before?.effort ?? 'medium' },
           sessionEffort: sessionEffort(),
-          ...(phaseNow ? { phase: phaseNow } : {}),
+          ...(fixedPhase(phaseNow) ? { phase: fixedPhase(phaseNow)! } : {}),
           settings: await judgeSettings($),
           rules: wantsEffort && !slash,
           bare,
