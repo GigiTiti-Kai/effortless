@@ -1515,14 +1515,18 @@ export function hotVisible(heat: { kind: string; percent: number; resetsAt: stri
 }
 
 let hotClosedLoaded = false
-/** The closed band as the store keeps it, read once per session (a new chat starts with the atom empty). */
+let hotClosedKept: HotClosed | null = null
+/**
+ * The closed band: the one closed in this chat, else the one the store keeps, read once per session. Kept in a variable,
+ * not the atom: this runs while the band draws, and the app denies a state write made then (the close was lost).
+ */
 async function hotClosedNow($: EngineInterface): Promise<HotClosed | null> {
   if (!hotClosedLoaded) {
     hotClosedLoaded = true
     const kept = (await $.store.get('hotClosed').catch(() => null)) as HotClosed | null
-    if (kept && typeof kept.window === 'string') await update($, hotHidden, () => kept)
+    if (kept && typeof kept.window === 'string') hotClosedKept = kept
   }
-  return read($, hotHidden)
+  return (await read($, hotHidden)) ?? hotClosedKept
 }
 
 async function closeHot($: EngineInterface, heat: { kind: string; percent: number; resetsAt: string | null }) {
@@ -4168,6 +4172,7 @@ export const register: Register = (on, options) => {
     if (arg === 'hot') {
       // Shows the running-hot band now, to try it: the next check puts back the real figures.
       await update($, hotHidden, () => null)
+      hotClosedKept = null
       await $.store.set('hotClosed', null).catch(() => undefined)
       await update($, hot, () => ({ kind: 'five_hour', percent: 82, resetsAt: new Date(Date.now() + 2 * 3600_000).toISOString() }))
       $.ui.invalidate('ui.render')
