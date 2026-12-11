@@ -1197,6 +1197,11 @@ describe('named level', () => {
     expect(namedEffort("don't use max effort for this")).toBeUndefined()
     expect(namedEffort('no need for high effort here')).toBeUndefined()
     expect(namedEffort('a high effort job: migrate everything')).toBe('high')
+    // A level glued to the word (a label such as "EffortMax") describes a state; it names nothing.
+    expect(namedEffort('このセッション、一番最初からEffortMaxのまま動いているのですが')).toBeUndefined()
+    expect(namedEffort('the effortMax label stays on')).toBeUndefined()
+    expect(namedEffort('effort:high for this one')).toBe('high')
+    expect(namedEffort('Effort maxでお願い')).toBe('max')
   })
 
   test('a prompt that names a level runs at it without asking the judge, past Max', { options: { effortCeiling: 'high' } } as never, async ($, on) => {
