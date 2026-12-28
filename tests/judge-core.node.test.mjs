@@ -4,11 +4,29 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { decide, EFFORTS, JEV_EFFORTS, jevRequest, keepsEffort, MODEL_KEYS, namedEffort, scorecard } from '../hooks/judge-core.ts'
+import { decide, EFFORTS, JEV_EFFORTS, jevRequest, keepsEffort, leanedVerdict, MODEL_KEYS, namedEffort, parseJevAnswer, scorecard } from '../hooks/judge-core.ts'
 
 test('Jev requests pin the evaluated version with or without a model question', () => {
   for (const withModel of [false, true]) {
-    assert.equal(jevRequest('explain a queue', null, '', withModel).model, 'jev-1.14.0')
+    assert.equal(jevRequest('explain a queue', null, '', withModel).model, 'jev-1.16.0')
+  }
+})
+
+test('continuing a review keeps its floor; beginning a settled plan and a skill load may lower it', () => {
+  const current = { model: 'sonnet', effort: 'max', why: '' }
+  const request = jevRequest('Check rollback paths too.', current, 'assistant: The review is underway.', false)
+  assert.equal(request.questions.starts_plan.instructions,
+    'Does next_message give the go-ahead to begin executing a previously settled plan or specification? True only when moving from planning to execution. Extending or correcting work already under way is a continuation, even if the assistant described its next steps.')
+  for (const [start, carryOn, expected] of [[0.49, true, 'xhigh'], [0.5, true, 'medium'], [0.49, false, 'medium']]) {
+    const text = JSON.stringify({ answers: {
+      effort: { choice: 'medium', confidence: 0.9 },
+      continues_work: { noul: 0.5 }, needs_lookup: { noul: 0.9 },
+      starts_plan: { noul: start }, light_reply: { noul: 0.1 },
+    } })
+    const verdict = parseJevAnswer(text, current, carryOn)
+    assert.equal(verdict.effort, expected)
+    assert.equal(verdict.least, expected)
+    for (const bias of [-2, -1, 0, 1, 2]) assert.equal(leanedVerdict(verdict, bias), expected)
   }
 })
 

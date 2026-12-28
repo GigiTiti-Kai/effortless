@@ -134,7 +134,7 @@ Haiku also picks the effort, unless you add Jev, TypeSafe's faster judge (about 
 | `haiku` (default) | Haiku only, a key is never used |
 | `jev` | Haiku and Jev, and the key may also come from `~/.config/jev/.env` |
 
-Jev requests are pinned to `jev-1.14.0` so a change to the `jev-latest` alias cannot switch the judge automatically. Jev 1.16 remains on hold after failing the [synthetic comparison's continuation minimum](docs/fork/reports/jev-116-evaluation.md). The historical results below are unchanged; pinning does not fix the below-minimum decisions observed with either version.
+Jev requests are pinned to `jev-1.16.0` so a change to the `jev-latest` alias cannot switch the judge automatically. The plan-start question now distinguishes beginning a settled plan from extending work already underway; the [synthetic re-evaluation](docs/fork/reports/jev-116-reevaluation.md) passed the predeclared continuation minima. The [earlier comparison](docs/fork/reports/jev-116-evaluation.md) and historical results below are unchanged.
 
 A key set with `/plugin configure` is kept in Claude Code's secure storage. A key pasted in the setup guide or the Judge card is written in plain text to `~/.config/jev/.env` (the file the jev skills read), never to a file of this repo. If Jev fails or takes longer than 3 seconds, Haiku judges that prompt and effortless tells you why once per session (out of credits, key rejected, no answer).
 

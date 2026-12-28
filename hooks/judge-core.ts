@@ -129,7 +129,7 @@ export const JEV_NOULS = {
   starts_plan: {
     type: 'noul',
     instructions:
-      'Does next_message ask the assistant to start carrying out a plan, spec or list of steps that already exists (written earlier in the conversation or in a file), rather than to discuss, design or correct it?',
+      'Does next_message give the go-ahead to begin executing a previously settled plan or specification? True only when moving from planning to execution. Extending or correcting work already under way is a continuation, even if the assistant described its next steps.',
   },
   // A light reply in a back-and-forth (brainstorming, picking an option) wants a quick answer: no continues-work floor.
   light_reply: {
@@ -331,7 +331,7 @@ export function judgeQuestion(prompt: string, current: Pick | null, context: str
  */
 export function jevRequest(prompt: string, current: Pick | null, context: string, withModel: boolean) {
   return {
-    model: 'jev-1.14.0',
+    model: 'jev-1.16.0',
     state: { task: JEV_TASK, current_effort: current?.effort ?? null, recent_conversation: context, next_message: prompt.slice(0, 4000) },
     questions: {
       effort: { type: 'choice', instructions: { question: 'Which effort fits the next message?', focus: JEV_EFFORT_FOCUS }, criteria: JEV_EFFORTS },

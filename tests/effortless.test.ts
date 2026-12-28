@@ -641,7 +641,7 @@ describe('auto', () => {
     expect(calls.length).toBe(1)
     expect(calls[0].url).toBe('https://api.typesafe.ai/v1/systemone')
     expect(calls[0].auth).toBe('Bearer k')
-    expect(calls[0].body.model).toBe('jev-1.14.0')
+    expect(calls[0].body.model).toBe('jev-1.16.0')
     expect(calls[0].body.state.next_message).toBe('designa om hela relayn')
     expect(calls[0].body.questions.effort.type).toBe('choice')
     expect(Object.keys(calls[0].body.questions.effort.criteria)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
