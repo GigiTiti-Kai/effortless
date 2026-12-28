@@ -134,6 +134,8 @@ Haiku also picks the effort, unless you add Jev, TypeSafe's faster judge (about 
 | `haiku` (default) | Haiku only, a key is never used |
 | `jev` | Haiku and Jev, and the key may also come from `~/.config/jev/.env` |
 
+Jev requests are pinned to `jev-1.14.0` so a change to the `jev-latest` alias cannot switch the judge automatically. Jev 1.16 remains on hold after failing the [synthetic comparison's continuation minimum](docs/fork/reports/jev-116-evaluation.md). The historical results below are unchanged; pinning does not fix the below-minimum decisions observed with either version.
+
 A key set with `/plugin configure` is kept in Claude Code's secure storage. A key pasted in the setup guide or the Judge card is written in plain text to `~/.config/jev/.env` (the file the jev skills read), never to a file of this repo. If Jev fails or takes longer than 3 seconds, Haiku judges that prompt and effortless tells you why once per session (out of credits, key rejected, no answer).
 
 Short go-aheads such as "go", "ok", "はい" or "続けて" ask no judge and run at the session's own effort (set with `/effort` or `--effort`), kept within your Min and Max: set the session to the level you usually work at. Name a level ("high effort") to keep a higher one. Thanks alone ("ありがとう", "thanks") runs at low, or at your Min. When no judge answers, the level in use stays, but never below your Min.
