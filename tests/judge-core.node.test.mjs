@@ -4,7 +4,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { decide, EFFORTS, JEV_EFFORTS, keepsEffort, MODEL_KEYS, namedEffort, scorecard } from '../hooks/judge-core.ts'
+import { decide, EFFORTS, JEV_EFFORTS, jevRequest, keepsEffort, MODEL_KEYS, namedEffort, scorecard } from '../hooks/judge-core.ts'
+
+test('Jev requests pin the evaluated version with or without a model question', () => {
+  for (const withModel of [false, true]) {
+    assert.equal(jevRequest('explain a queue', null, '', withModel).model, 'jev-1.14.0')
+  }
+})
 
 test('judge-core.ts runs in Node: a decision through fake ports, and its record in the scorecard', async () => {
   const reply = { model: 'jev', answers: { effort: { choice: 'high', confidence: 0.9 }, continues_work: { noul: 0.1 }, needs_lookup: { noul: 0.9 } } }

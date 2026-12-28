@@ -331,7 +331,7 @@ export function judgeQuestion(prompt: string, current: Pick | null, context: str
  */
 export function jevRequest(prompt: string, current: Pick | null, context: string, withModel: boolean) {
   return {
-    model: 'jev-latest',
+    model: 'jev-1.14.0',
     state: { task: JEV_TASK, current_effort: current?.effort ?? null, recent_conversation: context, next_message: prompt.slice(0, 4000) },
     questions: {
       effort: { type: 'choice', instructions: { question: 'Which effort fits the next message?', focus: JEV_EFFORT_FOCUS }, criteria: JEV_EFFORTS },
