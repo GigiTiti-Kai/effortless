@@ -5,7 +5,7 @@ import { type AppliedEvent, type DecisionEvent, type DecisionInput, decide, JUDG
 // The judge core on its own: no engine, only fake ports. Jev's replies have the shape TypeSafe sends.
 const jevReply = (choice: string, confidence: number, nouls: { cont?: number; look?: number; start?: number; light?: number } = {}) =>
   JSON.stringify({
-    model: 'jev-1.14.0',
+    model: 'jev-1.16.0',
     answers: {
       effort: { type: 'choice', choice, confidence, probabilities: { low: 0.1, medium: 0.2, high: 0.3, xhigh: 0.05, max: 0.0 } },
       continues_work: { type: 'noul', noul: nouls.cont ?? 0.1 },
